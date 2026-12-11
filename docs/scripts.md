@@ -1,39 +1,32 @@
----
-name: robot-pivots
-description: Set pivot points and joints on robot 3D models (Blender .blend, .fbx, .glb, .obj, or a VRS/Fusion URDF + STL folder) so wheels, arms, lifts, turrets and rollers rotate or slide correctly when exported to Unity. Use when someone asks to add pivots, fix pivot points, set origins at hinges, or add joints to robots, e.g. for VRS / Virtual FTC robot sims.
----
+# The conversion scripts
 
-# Robot pivots and joints
+The app runs these for you. Use them by hand for robots with moving parts (arms, lifts, claws), which the app doesn't
+handle yet, or to make a `.blend` / `.fbx` with pivots and colliders for your own Unity project.
 
-Goal: every moving part gets its origin **on its joint axis** and is **parented in joint order**
-(chassis → lift stage → arm → claw), so rotating or sliding it in Blender or Unity moves it correctly.
-Output is a new `.blend` plus a Unity-ready `.fbx`. Never overwrite the user's source files.
+Every moving part gets its origin **on its joint axis** and is **parented in joint order** (chassis → lift stage → arm →
+claw), so rotating or sliding it in Blender or Unity moves it correctly. These are parented pivots, not an armature,
+because Unity robot importers expect one GameObject per moving part. Source files are never overwritten.
 
-Uses parented pivots (empties / mesh origins), not armatures, because Unity robot importers expect
-a GameObject per moving part. Offer a bone rig only if the user asks for one.
+Run the commands from `src/robot_importer/blender/` with `uv run python`. For a STEP file, convert it to `.glb` first:
 
-## Requirements
-
-Blender 4.x. Find it with `where blender`, or on Windows `C:\Program Files\Blender Foundation\Blender 4.*\blender.exe`,
-on macOS `/Applications/Blender.app/Contents/MacOS/Blender`. The scripts use Blender's bundled Python and numpy.
-
-Scripts live in this skill's `scripts/` folder. Call them by absolute path.
+```
+uv run python -c "import cascadio; cascadio.step_to_glb('robot.step', 'robot.glb', 0.2, 0.5)"
+```
 
 ## Steps
 
-1. **Find the robots.** In the folder the user names, list `.blend`, `.fbx`, `.glb`, `.obj` files, and
-   folders or `.zip`s holding a `robotfile.urdf` plus `.stl` files. Extract zips to a new work folder.
-   Ignore `.blend1` backups. Put outputs in a new `pivoted/` folder next to the sources.
+1. **Pick the input**: a `.blend`, `.fbx`, `.glb` or `.obj` file, or a folder holding a `robotfile.urdf` plus `.stl` files.
+   Put outputs in a new folder.
 
 2. **URDF + STL folders** (VRS / Fusion "Unity exporter" format): the joints are already in the URDF.
    ```
-   blender --background --python scripts/pivots.py -- urdf "<robot folder>" "<out folder>/<name> pivoted.blend"
+   uv run python pivots.py -- urdf "<robot folder>" "<out folder>/<name> pivoted.blend"
    ```
 
 3. **Any other model**: write a `spec.json`, then run it.
    1. Inspect it:
       ```
-      blender --background --python scripts/inspect_model.py -- "<model>" 4
+      uv run python inspect_model.py -- "<model>" 4
       ```
       This prints the object tree with each group's bounding-box `centre`, `size` and `thin` axis.
    2. Work out **up** and **front**. Drive wheels sit lowest along the up axis. Fusion 360 exports often
@@ -47,7 +40,7 @@ Scripts live in this skill's `scripts/` folder. Call them by absolute path.
       - **Arms and claws** hinge at one end. Use `"end": "-Y"` (the end at the low side of that axis) plus an
         `"inset"` of about half the bar width, or put the pivot where two parts overlap with
         `"at": ["objA", "objB", "objB"]` (each entry is a number or an object whose centre supplies that coordinate).
-      - Anything without joint data whose pivot you had to guess gets `"estimated": true`. Tell the user about it.
+      - Anything without joint data whose pivot you had to guess gets `"estimated": true`. Check these by eye.
    4. Write the spec. See `examples/turret-bot.json` (explicit coordinates) and `examples/ug-robot.json`
       (centres, ends, overlaps). Field reference:
       - `root`: top object of the robot (it is the chassis)
@@ -62,7 +55,7 @@ Scripts live in this skill's `scripts/` folder. Call them by absolute path.
         - `at`, `end`, `inset`, `limits` (`["lo","hi"]`, in radians or cm; leave empty for free spin), and `estimated`
    5. Run it:
       ```
-      blender --background --python scripts/pivots.py -- spec "<model>" "<spec.json>" "<out folder>/<name> pivoted.blend"
+      uv run python pivots.py -- spec "<model>" "<spec.json>" "<out folder>/<name> pivoted.blend"
       ```
       Add `--no-fbx` to skip the FBX, for example while iterating on a very large model.
 
@@ -72,39 +65,51 @@ Scripts live in this skill's `scripts/` folder. Call them by absolute path.
    - In `_posed.png`, arms and claws should swing about their joints with no parts flying off.
    - In `_rest.png`, the robot should be upright with its wheels on the ground. If it is on its side, fix `up`.
 
-5. **Colliders** (do this unless the user says not to). Run on each pivoted `.blend`:
+5. **Colliders** (only for the `.fbx`; the game folder doesn't use them). Run on each pivoted `.blend`:
    ```
-   blender --background --python scripts/colliders.py -- "<out folder>/<name> pivoted.blend"
+   uv run python colliders.py -- "<out folder>/<name> pivoted.blend"
    ```
    This adds convex `UCX_<part>_NN` collider meshes under each pivot, so they move with their part, then re-saves
    the `.blend` and `.fbx`. Look at `<name> pivoted_colliders.png`: openings such as intakes and U-frames should
    stay open. If the colliders are too coarse, re-run with a higher `--res` (64 to 96). If there are too many, use
-   `--min-size 0.03`. In Unity, copy `unity/RobotColliderPostprocessor.cs` from this plugin's repo into
+   `--min-size 0.03`. In Unity, copy `unity/RobotColliderPostprocessor.cs` from this repo into
    `Assets/Editor/`. It turns `UCX_` objects into convex MeshColliders on import.
 
 6. **VRS / Virtual FTC folder** (when the robot goes into a VRS sim such as BioBuzz, which imports
    `robotfile.urdf` + `unitycomp_N.stl`, not FBX):
    ```
-   blender --background --python scripts/to_vrs.py -- "<name> pivoted.blend" "<out>/vrs/<name>" --name "<name>" [--exclude "obj;PIVOT branch"]
+   uv run python to_vrs.py -- "<name> pivoted.blend" "<out>/vrs/<name>" --name "<name>" [--exclude "obj;PIVOT branch"]
    ```
-   This writes one STL per moving body (mm), joint origins in cm (Y up, front +Z), wheel joints with no STL (the
+   This writes one STL per moving body (mm), joint origins in cm (Y up, front -Z), wheel joints with no STL (the
    importer spawns its own wheels), drive motors frontLeft/backLeft/frontRight/backRight (index 0-3), a motor for each
    free joint and a servo for each limited one. Use `--exclude` for game pieces and for sub-assemblies that aren't
    mounted on the robot. To check it, run `pivots.py -- urdf` on the new folder and look at the render.
-   For a VRS folder that has joints but no motors, run `python scripts/vrs_motors.py "<folder>"`.
+   For a VRS folder that has joints but no motors, run `uv run python vrs_motors.py "<folder>"`.
    Rules the BioBuzz importer needs (both scripts follow them, so the folder loads and drives with no hand edits):
-   - Drive motor indices: 0 front-left, 1 back-left, 2 front-right, 3 back-right, placed by joint origin
-     (+Z is front, +X is the robot's left). Other motors get index 4 and up, 7 motors at most.
-   - Right-side drive wheels are powered `"<joint> - 1"`, left-side `"<joint> + 1"`. Otherwise the sides fight
+   - In the game the robot's front is the file's -Z and its left is -X. The drive motor names assume the opposite:
+     index 0 "frontLeft" goes on the wheel at +X +Z, 1 "backLeft" +X -Z, 2 "frontRight" -X +Z, 3 "backRight" -X -Z.
+     With the names the right way round, Q and E turn the wrong way. Other motors get index 4 and up, 7 motors at most.
+   - Drive wheels at -X are powered `"<joint> - 1"`, those at +X `"<joint> + 1"`. Otherwise the sides fight
      and the robot only twitches.
+   - The origin sits between the drive wheels, so each one is in its own quadrant: the game picks each wheel's rollers
+     from the sign of its x and z. The original BioBuzz build (2.11.2) has two `WheelScript` bugs that no URDF setting
+     fixes: all four mecanum wheels push along the same diagonal, and the brakes never work. `sim/tools/patchGame.mjs`
+     in the vrobotsim.online repo patches both in the compiled game; the lasting fix belongs in the Unity project.
+   - Picking up and shooting are `<collider>` boxes run by a motor; `mechanisms.py` writes them. They also need
+     `patchGame.mjs`: without it the original build can't pick up, shoot, or reopen a saved robot that shoots.
+     Box positions and sizes are in mm, and a box's +Z is the robot's back too, but its +X is the robot's **left**. `<store>` goes
+     before `<intake>`, every `<condition>` has a `condition` attribute, and only the first `velocity` number is used:
+     it is the strength of the push along the box's forward axis (speed in m/s times the ball's mass, 0.002973 kg for
+     pollen). `mechanisms.py` works out the angle and strength from the robot's height so that pollen drops into the
+     raised bin. A turret has a negative strength and a box that points down: the patched game then aims the shot at the
+     closer of the team's two bins. `patchGame.mjs` also keeps imported robots from picking up nectar.
    - `ratio` is a plain integer (`"20"`, not `"20:1"`): the importer parses it with int.TryParse.
    - A `<wheel>` never has an empty `type`; unknown wheels get `type="2:0" offset="+/0"` (mecanum).
    - Don't upload `unitycomp_NcmM.stl` colour meshes to the web importer: they make parseURDF throw a
      NullReferenceException. `to_vrs.py` never writes them; `vrs_motors.py` warns when a folder has them.
 
-7. **Report**: list the files, the joints for each robot, and which pivots are estimated. Mention any closed-loop
-   joints (a URDF link with two parents): the script keeps the first joint and stores the other in an `extra_joint`
-   property on the part.
+Closed-loop joints (a URDF link with two parents): the script keeps the first joint and stores the other in an
+`extra_joint` property on the part.
 
 ## Output conventions
 

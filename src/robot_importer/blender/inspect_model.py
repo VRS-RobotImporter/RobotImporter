@@ -1,6 +1,6 @@
 """List a model's object tree with the bounding-box centre and size of every group, in the model's own frame.
 
-  blender --background --python inspect_model.py -- <model .blend/.fbx/.glb/.obj> [max depth, default 4]
+  python inspect_model.py -- <model .blend/.fbx/.glb/.obj> [max depth, default 4]
 
 Use it to write spec.json for pivots.py:
   * which axis is "up" (wheels sit lowest along it; for Fusion exports it is often -Y),

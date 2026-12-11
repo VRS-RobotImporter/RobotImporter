@@ -1,55 +1,77 @@
-# robot-pivots
+# Robot Importer
 
-A Claude skill (packaged as a Claude Code plugin) that prepares robot 3D models for Unity robot simulators such as VRS / Virtual FTC:
+A desktop app that turns a robot CAD model into a folder the VRS / Virtual FTC robot importer (for example BioBuzz) can
+load. It works offline (except the optional AI helper), and you don't need to install Blender.
 
-- **Pivot points and joints.** Every moving part (wheels, rollers, flywheels, turrets, lifts, arms, claws) gets its origin on its hinge or slide axis. Parts are parented in joint order: chassis → lift → arm → claw.
-- **Colliders.** Convex `UCX_` collider meshes are attached to each moving part. Openings such as intakes and U-shaped frames stay open.
-- **VRS / Virtual FTC export.** It converts any pivoted robot into a `robotfile.urdf` + `unitycomp_N.stl` folder with drive and mechanism motors, ready for the VRS robot importer (for example BioBuzz). `vrs_motors.py` adds motors to a VRS folder that has none.
-- **Unity-ready output.** You get a new `.blend` and a `.fbx` (Apply Transform, Y up). Your source files are never modified.
+Drop in a STEP file and answer one question at a time. Each one starts with a best guess, and you can always go back.
 
-Ask Claude something like *"add pivots, joints and colliders to the robots in D:\robots"*.
+1. Is this the front?
+2. Does it pick up game pieces? Which side do they go in?
+3. Does it shoot them? If it has a spinning turret, it aims at your closest bin by itself. If not, which way does it
+   shoot, and how far from the hive? Shots are aimed at the raised bin.
+4. What's it called?
 
-## Install
+It only asks about the wheels, or which way is up, if it can't work those out itself. The robot is saved as a folder in
+your Downloads. In the game, click **Import** on the robot selection screen and drop the folder in.
 
-You need [Claude Code](https://claude.com/claude-code) and **Blender 4.x** (free, from blender.org). Blender does not have to be on your PATH; Claude finds it in the default install folder.
-
-In Claude Code:
-
-```
-/plugin marketplace add jweiland1/robot-pivot
-/plugin install robot-pivots@robot-pivots
-```
-
-To use it without the plugin system, copy `skills/robot-pivots/` into `~/.claude/skills/`.
-
-### Unity
-
-Copy `unity/RobotColliderPostprocessor.cs` into your project's `Assets/Editor/` folder. When you import a robot `.fbx`, every `UCX_*` object becomes a convex MeshCollider with no renderer.
-
-## What it handles
-
-| Input | How joints are found |
+| Key | |
 |---|---|
-| Folder (or zip) with `robotfile.urdf` + `unitycomp_N.stl` (VRS / Fusion 360 "Unity exporter") | Read from the URDF |
-| `.blend`, `.fbx`, `.glb`, `.obj` | Claude inspects the model and writes a small `spec.json` (examples in `skills/robot-pivots/examples/`) |
+| W A S D, Q E | Drive, turn |
+| R (hold) | Pick up, up to 4 pieces |
+| V (hold) | Shoot |
+| F | Drop |
 
-Every run also writes previews you can check: `_rest.png`, a `_posed.png` with every joint turned 35° or slid 5 cm, `_colliders.png`, and a `_pivots.txt` report. In the report, wheels and rollers should read "centre moved 0.0 mm".
+The whole side of the robot picks up, and pieces are launched from just above the robot. The game doesn't simulate
+rollers or flywheels, so your CAD model doesn't need to have them. **Arms, lifts and turrets don't move yet**: they are
+part of the chassis. A turret still aims, but you won't see it turn. You can set those up by hand with the [scripts](docs/scripts.md).
 
-## Running the scripts yourself
+It needs 4 matching wheels on a level rectangle, lined up with the model's axes. It also opens `.zip` (with one model
+inside), `.glb`, `.gltf`, `.fbx`, `.obj` and `.blend`.
+
+## Let AI do it (optional)
+
+The button beside the first question hands the whole job to an AI. It looks at your robot, answers every question itself
+and makes the game folder while you watch, usually in about a minute. It also handles models the normal steps can't: no
+wheels or only some, tilted, the wrong size, parts out of place, or everything fused into one piece. If it gets
+something wrong, tell it what in the box on the last screen, or answer the questions yourself.
+
+It needs [Claude Code](https://claude.com/claude-code), installed and signed in, and uses your own Claude account (never
+an API key). Claude is sent pictures of the robot and its part names and sizes. It can't see your files or run anything
+on your computer: all it can do is look at this robot, repair the copy in the app, and answer.
+
+Nothing else depends on it. Without Claude Code the button is greyed out, and you can even delete `src/robot_importer/ai/`.
+
+## Install and run
+
+Install [uv](https://docs.astral.sh/uv/), then in this folder:
 
 ```
-blender --background --python skills/robot-pivots/scripts/inspect_model.py -- "robot.fbx"
-blender --background --python skills/robot-pivots/scripts/pivots.py -- urdf "robot folder" "out/robot pivoted.blend"
-blender --background --python skills/robot-pivots/scripts/pivots.py -- spec "robot.fbx" "spec.json" "out/robot pivoted.blend"
-blender --background --python skills/robot-pivots/scripts/colliders.py -- "out/robot pivoted.blend"
-blender --background --python skills/robot-pivots/scripts/to_vrs.py -- "out/robot pivoted.blend" "out/vrs/robot" --name "robot"
-python skills/robot-pivots/scripts/vrs_motors.py "existing VRS folder"
+uv run robot-import
 ```
 
-See [`skills/robot-pivots/SKILL.md`](skills/robot-pivots/SKILL.md) for the spec format.
+The first run downloads the right Python and everything else and uses about 2 GB of disk.
 
-## Conventions
+Without a window, for example to convert many robots:
 
-- Blender output: Z up, metres, front = -Y.
-- Each pivot carries the custom properties `joint`, `joint_type` (`revolute`, `wheel`, `prismatic`), `axis`, `limit_lower` and `limit_upper`. These come through to Unity as FBX user properties.
-- These are parented pivots, not an armature. A Unity robot importer expects one GameObject per moving part.
+```
+uv run robot-import robot.step --front=+Z --pickup front --shoot front --distance far
+```
+
+It works out the rest, and tells you if it can't. See `uv run robot-import --help`.
+
+## How it works
+
+| File | What it does |
+|---|---|
+| `app.py`, `cli.py` | The window and the command line |
+| `detect.py` | Finds the wheels from their shape, and which way is up from the mecanum rollers (an X seen from above) |
+| `pipeline.py` | Runs each step; Blender's library (`bpy`) runs in a separate process |
+| `mechanisms.py` | Adds picking up and shooting to the game folder |
+| `checks.py` | Checks the finished folder against the [rules the game needs](docs/scripts.md) |
+| `blender/` | The conversion scripts |
+| `ai/` | The optional AI helper: `agents.py` runs the AI's program (add others there), `server.py` has the tools it gets, `repair.py` fixes models, `answer.py` checks everything it says, `panel.py` is the side panel |
+
+`unity/RobotColliderPostprocessor.cs` is only for using the `.fbx` output in your own Unity project: copy it into
+`Assets/Editor/`.
+
+Run the tests with `uv run pytest`.

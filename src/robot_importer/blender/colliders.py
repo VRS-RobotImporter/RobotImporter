@@ -1,6 +1,6 @@
 """Add convex collider meshes to a robot that already has pivots (output of pivots.py).
 
-  blender --background --python colliders.py -- <robot pivoted.blend> [--res 48] [--max-chassis 48] [--min-size 0.02] [--no-fbx]
+  python colliders.py -- <robot pivoted.blend> [--res 48] [--max-chassis 48] [--min-size 0.02] [--no-fbx]
 
 For every moving body (the chassis and each pivot):
   * wheels, rollers, flywheels and intakes get ONE convex hull (a disc / cylinder);

@@ -1,14 +1,14 @@
 """Put pivot points (origins on hinge / slide axes) and a joint hierarchy on a robot model.
 
-Run with Blender 4.x in the background:
+Run with Python and the bpy package, or with `blender --background --python` in place of `python`:
 
-  blender --background --python pivots.py -- urdf <robot folder> <out.blend>
+  python pivots.py -- urdf <robot folder> <out.blend>
       Folder holds robotfile.urdf + one STL per link (VRS / Fusion "Unity exporter" format:
-      STL in mm, joint origins in cm, Y up, front +Z). Joints come straight from the URDF.
+      STL in mm, joint origins in cm, Y up, front -Z). Joints come straight from the URDF.
 
-  blender --background --python pivots.py -- spec <model .blend/.fbx/.glb/.obj> <spec.json> <out.blend>
+  python pivots.py -- spec <model .blend/.fbx/.glb/.obj> <spec.json> <out.blend>
       Any other model. spec.json says which objects move, where each hinge is and its axis
-      (see SKILL.md and examples/). Use inspect_model.py first to find object names and centres.
+      (see docs/scripts.md and docs/examples/). Use inspect_model.py first to find object names and centres.
 
 Every output is Z up, metres, front = -Y. Each moving part sits under a pivot whose origin is on
 the joint axis, parented in joint order (chassis -> lift -> arm ...), so rotating or sliding that
@@ -30,6 +30,7 @@ from mathutils import Matrix, Vector
 args = sys.argv[sys.argv.index("--") + 1:]
 MODE = args[0]
 NO_FBX = "--no-fbx" in args
+NO_RENDER = "--no-render" in args  # skip the preview images
 args = [a for a in args if not a.startswith("--")]
 REPORT = []
 
@@ -91,9 +92,9 @@ def read_stl(path):
     return np.array(pts)
 
 
-def u2b(p):  # URDF/VRS frame (Y up, front +Z) -> Blender (Z up, front -Y)
+def u2b(p):  # URDF/VRS frame (Y up, front -Z, left -X) -> Blender (Z up, front -Y, left +X)
     p = np.asarray(p, dtype=float)
-    return np.stack([p[..., 0], -p[..., 2], p[..., 1]], -1)
+    return np.stack([-p[..., 0], p[..., 2], p[..., 1]], -1)
 
 
 def add_mesh(name, P, piv):
@@ -219,7 +220,9 @@ def build_spec(model, spec_path):
     R = Tm @ S.T
     # translation: centre on the listed objects (usually the drive wheels), ground at their lowest point
     ctr_objs = [obj(n) for n in spec.get("center_on", [])]
-    if ctr_objs:
+    if "origin" in spec:  # the point on the floor in the middle of the wheels, for wheels that aren't in the model
+        t = -(R @ np.array(spec["origin"], float))
+    elif ctr_objs:
         cs = np.array([(lambda b: (b[0] + b[1]) / 2)(bbox([o])) for o in ctr_objs]) @ R.T
         low = (world_verts(sum((meshes(o) for o in ctr_objs), [])) @ R.T)[:, 2].min()
         t = -np.array([cs[:, 0].mean(), cs[:, 1].mean(), low])
@@ -231,8 +234,8 @@ def build_spec(model, spec_path):
     resolved = []
     for j in spec["joints"]:
         objs = [obj(n) for n in j["objects"]]
-        lo, hi = bbox(objs); c = (lo + hi) / 2
         at = j.get("at", "center")
+        lo, hi = bbox(objs) if objs else (np.array(at, float),) * 2; c = (lo + hi) / 2
         if at == "center": p = c.copy()
         else:
             p = np.array([float(a) if isinstance(a, (int, float)) else (lambda b: (b[0] + b[1]) / 2)(bbox([obj(a)]))[i]
@@ -283,6 +286,7 @@ def check_and_pose():
 
 
 def render(out, tag_):
+    if NO_RENDER: return
     sc = bpy.context.scene
     sc.render.engine = 'BLENDER_WORKBENCH'
     sc.display.shading.color_type = 'RANDOM'; sc.display.shading.light = 'STUDIO'; sc.display.shading.show_cavity = True

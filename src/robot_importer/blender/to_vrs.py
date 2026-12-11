@@ -2,7 +2,7 @@
 robotfile.urdf + one binary STL per moving body (unitycomp_N.stl), with drive motors and mechanism
 motors/servos, ready for the VRS robot importer (e.g. BioBuzz).
 
-  blender --background --python to_vrs.py -- <robot pivoted.blend> <out folder> [options]
+  python to_vrs.py -- <robot pivoted.blend> <out folder> [options]
 
 Options
   --name "Robot name"        robot name in the URDF (default: file name)
@@ -12,12 +12,15 @@ Options
   --mass 9                   total robot mass in kg, shared by volume (default 9)
 
 VRS format (see the robotimporter URDF parser): STL vertices in mm, joint origins in cm, Y up,
-right-handed, front = +Z. Joint origins are in the robot frame, not relative to the parent.
+right-handed, front = -Z, left = -X (the game turns the file half way round). Joint origins are in the robot frame, not relative to the parent.
+The robot is centred on its drive wheels (x and z): the game picks left- or right-hand mecanum rollers from
+the sign of each wheel's x and z, so off-centre robots get the same rollers on several wheels and can't strafe.
 Drive wheels become wheel joints with no STL (the importer spawns its own wheel); their axis points
 inward. Free-spinning joints get a motor, limited revolute joints get a servo, prismatic joints a motor.
 Parts smaller than 10 mm (screws, pins, bearing balls) are dropped. UCX_ colliders are ignored.
 """
 import bpy, bmesh, sys, os, struct, math
+from xml.sax.saxutils import escape
 import numpy as np
 
 a = sys.argv[sys.argv.index("--") + 1:]
@@ -34,8 +37,8 @@ O = bpy.data.objects
 os.makedirs(OUT, exist_ok=True)
 
 
-def b2v(p):  # Blender (Z up, front -Y) -> VRS (Y up, front +Z)
-    p = np.asarray(p, float); return np.stack([p[..., 0], p[..., 2], -p[..., 1]], -1)
+def b2v(p):  # Blender (Z up, front -Y, left +X) -> VRS (Y up, front -Z, left -X)
+    p = np.asarray(p, float); return np.stack([-p[..., 0], p[..., 2], p[..., 1]], -1)
 
 
 def excluded(o):
@@ -59,6 +62,11 @@ def body_of(o):
 
 bodies = [ROOT] + [o for o in ROOT.children_recursive if is_pivot(o) and not excluded(o)]
 parts = {b.name: [] for b in bodies}
+
+# Centre of the drive wheels on the ground plane (VRS frame, metres). It becomes the robot's origin, so the
+# wheels sit in four different quadrants and the importer gives them mecanum rollers in an X.
+_w = [b2v(np.array(b.matrix_world.translation)) for b in bodies[1:] if b["joint_type"] == "wheel"]
+CENTER = np.mean(_w, axis=0) * [1, 0, 1] if _w else np.zeros(3)
 for m in O:
     if m.type != 'MESH' or m.name.startswith("UCX_") or m.hide_render or excluded(m) or len(m.data.vertices) == 0: continue
     b = body_of(m)
@@ -93,7 +101,7 @@ def body_mesh(name, objs, target):
 
 
 def write_stl(path, v, t):
-    P = b2v(v) * 1000.0; tri = P[t]
+    P = (b2v(v) - CENTER) * 1000.0; tri = P[t]
     n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
     ln = np.linalg.norm(n, axis=1, keepdims=True); ln[ln == 0] = 1
     rec = np.zeros(len(t), dtype=[('n', '<f4', 3), ('v', '<f4', 9), ('a', '<u2')])
@@ -126,23 +134,21 @@ for l, vol in vols.items():
     links.append('\t<link name="%s">\n\t\t<mass value="%.3f"/>\n\t</link>' % (l, m))
 
 wheels = []
-_w = [b2v(np.array(b.matrix_world.translation))[0] * 100 for b in bodies[1:] if b["joint_type"] == "wheel"]
-WCX = float(np.mean(_w)) if _w else 0.0
 for j, b in enumerate(bodies[1:]):
     jt = b["joint_type"]; par = body_of(b.parent)
-    origin = b2v(np.array(b.matrix_world.translation)) * 100.0
+    origin = (b2v(np.array(b.matrix_world.translation)) - CENTER) * 100.0
     axis = b2v(np.array(b["axis"], float)); axis = axis / (np.linalg.norm(axis) or 1)
     lo, up = b.get("limit_lower", ""), b.get("limit_upper", "")
     jn = "unityjoint_%d" % j
     if jt == "wheel":
-        axis = np.array([-1.0 if origin[0] > WCX else 1.0, 0, 0])  # inward
+        axis = np.array([-1.0 if origin[0] > 0 else 1.0, 0, 0])  # inward
         wheels.append((jn, origin))
         extra = '\t\t<limit lower="" upper=""/>\n\t\t<wheel type="2:0" offset="+/0" color="#5A88FF/#231F20"/>'
         jtype = "revolute"
     else:
         jtype = "prismatic" if jt == "prismatic" else "revolute"
         extra = '\t\t<limit lower="%s" upper="%s"/>' % (lo, up)
-        label = b.name.replace("PIVOT ", "").split(" (")[0]
+        label = escape(b.name.replace("PIVOT ", "").split(" (")[0], {'"': "&quot;"})
         if jt != "prismatic" and lo not in ("", None) and up not in ("", None):
             servos.append((label, jn))
         else:
@@ -150,7 +156,8 @@ for j, b in enumerate(bodies[1:]):
     joints.append('\t<joint name="%s" type="%s">\n\t\t<parent link="%s"/>\n\t\t<child link="%s"/>\n\t\t<axis xyz="%s"/>\n\t\t<origin xyz="%s"/>\n%s\n\t</joint>'
                   % (jn, jtype, link_of[par.name], link_of[b.name], fmt(axis), fmt(origin), extra))
 
-# Drive motors, placed by wheel position (front = +Z, left = +X in the VRS frame).
+# Drive motors, placed by wheel position. The game's names are for a robot facing +Z, so its "frontLeft" is really the
+# back right wheel. Tested in BioBuzz: with the true names, Q and E turn the wrong way.
 # The game drives motor index 0 = front-left, 1 = back-left, 2 = front-right, 3 = back-right,
 # and right-side wheels must be powered "- 1" or the two sides fight. Ratio must be a plain
 # integer: the importer reads it with int.TryParse ("20:1" fails).
@@ -158,9 +165,8 @@ MOTOR = '\t<motor name="%s" index="%d" brand="3" ratio="20"><override rpm="300" 
 DRIVE_SLOT = {"frontLeft": 0, "backLeft": 1, "frontRight": 2, "backRight": 3}
 MAX_MOTORS = 7  # BioBuzz has drive slots for motor index 0..6
 M, used = [], set()
-WCZ = float(np.mean([w[1][2] for w in wheels])) if wheels else 0.0
 for jn, o in wheels:
-    nm = ("front" if o[2] > WCZ else "back") + ("Left" if o[0] > WCX else "Right")
+    nm = ("front" if o[2] > 0 else "back") + ("Left" if o[0] > 0 else "Right")
     if nm in used: log.append("WARNING: two wheels at %s; %s gets no motor" % (nm, jn)); continue
     used.add(nm)
     M.append((DRIVE_SLOT[nm], MOTOR % (nm, DRIVE_SLOT[nm], "%s %s 1" % (jn, "-" if nm.endswith("Right") else "+"))))
@@ -172,8 +178,9 @@ for label, jn in motors:
 for i, (label, jn) in enumerate(servos):
     M.append('\t<servo name="%s" index="%d" brand="0" ratio="0" continuous="false"><override rpm="0.5" torque="13.5"/><powered joints="%s + 1"/></servo>' % (label, i, jn))
 
-xml = '<?xml version="1.0" ?>\n<robot name="%s">\n%s\n%s\n%s\n</robot>\n' % (NAME, "\n".join(links), "\n".join(joints), "\n".join(M))
-open(os.path.join(OUT, "robotfile.urdf"), "w", newline="\n").write(xml)
+xml = '<?xml version="1.0" ?>\n<robot name="%s">\n%s\n%s\n%s\n</robot>\n' % (escape(NAME, {'"': "&quot;"}), "\n".join(links), "\n".join(joints), "\n".join(M))
+open(os.path.join(OUT, "robotfile.urdf"), "w", newline="\n", encoding="utf-8").write(xml)
+if _w: log.append("centred on the drive wheels: moved x %+.1f cm, z %+.1f cm" % tuple(-CENTER[[0, 2]] * 100))
 log.append("motors: " + ", ".join(m.split('name="')[1].split('"')[0] for m in M))
 open(os.path.join(OUT, "_vrs_export.txt"), "w").write("\n".join(log))
 print("\n".join("VRS " + s for s in log)); print("DONE", OUT)

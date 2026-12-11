@@ -1,6 +1,0 @@
-{
-  "name": "robot-pivots",
-  "description": "Set pivot points and joints on robot 3D models in Blender so wheels, arms, lifts and turrets move correctly in Unity (VRS / Virtual FTC).",
-  "version": "1.0.0",
-  "author": { "name": "jweiland1" }
-}
