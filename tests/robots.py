@@ -30,8 +30,8 @@ def mecanum(center, hand, R=0.05, width=0.04):
     return parts
 
 
-def robot(offset=(0, 0, 0), grouped=True, tall=0.0, x_pattern=True, up=1, nose=False):
-    """Front is +Y and up is +Z (or -Z when up=-1). Returns (names, parents, [(vertices, triangles) or None])."""
+def robot(offset=(0, 0, 0), grouped=True, tall=0.0, x_pattern=True, up=1, nose=False, raised=0.0):
+    """Front is +Y and up is +Z (or -Z when up=-1); raised lifts the front right wheel. Returns (names, parents, [(vertices, triangles) or None])."""
     offset = np.asarray(offset, float)
     names, parents, shapes = ["base"], [-1], [None]
 
@@ -45,7 +45,8 @@ def robot(offset=(0, 0, 0), grouped=True, tall=0.0, x_pattern=True, up=1, nose=F
             # up is +Z: top roller runs along (1, -hand) on the ground plane; an X needs that to point at the centre
             hand = -int(np.sign(x * y)) * up * (1 if x_pattern else -1)
             group = add("drive", None) if grouped else 0
-            for n, s in mecanum(offset + [x, y, 0], hand): add(n, s, group)
+            lift = raised * up if (x, y) == (.18, .15) else 0
+            for n, s in mecanum(offset + [x, y, lift], hand): add(n, s, group)
     names = [f"{n}.{i}" for i, n in enumerate(names)]
     return names, parents, shapes
 

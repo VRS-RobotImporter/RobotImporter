@@ -67,6 +67,10 @@ parts = {b.name: [] for b in bodies}
 # wheels sit in four different quadrants and the importer gives them mecanum rollers in an X.
 _w = [b2v(np.array(b.matrix_world.translation)) for b in bodies[1:] if b["joint_type"] == "wheel"]
 CENTER = np.mean(_w, axis=0) * [1, 0, 1] if _w else np.zeros(3)
+# The game's wheels are rigid, so a wheel only a few mm higher than the others never touches the floor: the robot
+# rocks on three wheels, spins when it strafes and keeps sliding after you let go. All drive wheels go to the height
+# of the lowest one.
+WHEEL_Y = min(w[1] for w in _w) if _w else 0.0
 for m in O:
     if m.type != 'MESH' or m.name.startswith("UCX_") or m.hide_render or excluded(m) or len(m.data.vertices) == 0: continue
     b = body_of(m)
@@ -81,23 +85,63 @@ def tris(m):
     return v, t.reshape(-1, 3)
 
 
-def body_mesh(name, objs, target):
-    V, T, off, dropped = [], [], 0, 0
-    for m in objs:
-        v, t = tris(m)
-        if np.linalg.norm(v.max(0) - v.min(0)) < MIN_DIAG: dropped += 1; continue
-        V.append(v); T.append(t + off); off += len(v)
-    if not V: return None, dropped
-    me = bpy.data.meshes.new("vrs_" + name); me.from_pydata(np.vstack(V).tolist(), [], np.vstack(T).tolist())
-    ob = bpy.data.objects.new("vrs_" + name, me); bpy.context.scene.collection.objects.link(ob)
+def shares(counts, sizes, target):
+    """How many triangles each part may keep: a few for every screw, the rest in step with how much of the robot you see
+    of the part. What plain parts don't need goes to the others."""
+    few = 20; counts = np.maximum(np.array(counts, float) - few, 0); sizes = np.array(sizes, float) ** 2
+    keep = np.zeros(len(counts)); open_ = np.ones(len(counts), bool); left = max(float(target) - few * len(counts), few * len(counts))
+    while open_.any():
+        fair = left * sizes / sizes[open_].sum(); fits = open_ & (counts <= fair)
+        if not fits.any(): keep[open_] = fair[open_]; break
+        keep[fits] = counts[fits]; left -= counts[fits].sum(); open_ &= ~fits
+    return (keep + few).astype(int)
+
+
+def simplify(v, t, keep):
+    """The part with about `keep` triangles and still the same size. Small or stubborn parts become their convex hull."""
+    size = np.ptp(v, axis=0); diag = np.linalg.norm(size)
+    me = bpy.data.meshes.new("part"); me.from_pydata(v.tolist(), [], t.tolist()); ob = bpy.data.objects.new("part", me); bpy.context.scene.collection.objects.link(ob)
+
+    def apply(kind, **settings):
+        mod = ob.modifiers.new("dec", 'DECIMATE'); mod.decimate_type = kind
+        for k, x in settings.items(): setattr(mod, k, x)
+        nm = bpy.data.meshes.new_from_object(ob.evaluated_get(bpy.context.evaluated_depsgraph_get())); ob.modifiers.clear(); old = ob.data; ob.data = nm; bpy.data.meshes.remove(old)
+
     bm = bmesh.new(); bm.from_mesh(me); bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=0.00005); bm.to_mesh(me); bm.free()
-    for _ in range(4):  # collapse stalls on many loose pieces; repeat until near the budget
-        if len(ob.data.polygons) <= target * 1.2: break
-        mod = ob.modifiers.new("dec", 'DECIMATE'); mod.ratio = target / len(ob.data.polygons); mod.use_collapse_triangulate = True
-        dg = bpy.context.evaluated_depsgraph_get(); nm = bpy.data.meshes.new_from_object(ob.evaluated_get(dg))
-        ob.modifiers.clear(); ob.data = nm
-    v, t = tris(ob)
-    return (v, t), dropped
+    best = None
+    if diag > 0.03 or keep > 200:
+        apply('DISSOLVE', angle_limit=math.radians(4))  # flat faces cost nothing after this
+        for _ in range(3):
+            n = sum(len(p.vertices) - 2 for p in ob.data.polygons)
+            if n <= keep * 1.1: break
+            apply('COLLAPSE', ratio=keep / n, use_collapse_triangulate=True)
+        best = tris(ob)
+        if len(best[1]) > keep * 1.5 or len(best[0]) == 0 or np.abs(np.ptp(best[0], axis=0) - size).max() > 0.03 * diag + 0.001: best = None
+    if best is None:
+        bm = bmesh.new()
+        step = max(1, len(v) // 4000)
+        for p in np.vstack([v[::step], v[v.argmin(0)], v[v.argmax(0)]]): bm.verts.new(p)
+        hull = bmesh.ops.convex_hull(bm, input=bm.verts)["geom"]; faces = {g for g in hull if isinstance(g, bmesh.types.BMFace)}
+        bmesh.ops.delete(bm, geom=[f for f in bm.faces if f not in faces], context='FACES'); bmesh.ops.delete(bm, geom=[x for x in bm.verts if not x.link_faces], context='VERTS')
+        old = ob.data; ob.data = bpy.data.meshes.new("hull"); bm.to_mesh(ob.data); bm.free(); bpy.data.meshes.remove(old)
+        n = len(ob.data.polygons)
+        if n > keep * 1.2: apply('COLLAPSE', ratio=keep / n, use_collapse_triangulate=True)
+        best = tris(ob)
+    me = ob.data; bpy.data.objects.remove(ob); bpy.data.meshes.remove(me)
+    return best
+
+
+def body_mesh(name, objs, target):
+    """One mesh for the body. Every part is simplified by itself: done all at once, detailed screws
+    use up the triangles and big plain beams fold up into splinters."""
+    got = [tris(m) for m in objs]; n = len(got)
+    got = [(v, t) for v, t in got if len(t) and np.linalg.norm(np.ptp(v, axis=0)) >= MIN_DIAG]; dropped = n - len(got)
+    if not got: return None, dropped
+    if sum(len(t) for _, t in got) > target:
+        keep = shares([len(t) for _, t in got], [np.linalg.norm(np.ptp(v, axis=0)) for v, _ in got], target)
+        got = [(v, t) if len(t) <= k else simplify(v, t, int(k)) for (v, t), k in zip(got, keep)]
+    off = np.cumsum([0] + [len(v) for v, _ in got[:-1]])
+    return (np.vstack([v for v, _ in got]), np.vstack([t + o for (_, t), o in zip(got, off)])), dropped
 
 
 def write_stl(path, v, t):
@@ -142,6 +186,8 @@ for j, b in enumerate(bodies[1:]):
     jn = "unityjoint_%d" % j
     if jt == "wheel":
         axis = np.array([-1.0 if origin[0] > 0 else 1.0, 0, 0])  # inward
+        if abs(origin[1] - WHEEL_Y * 100.0) > 0.05: log.append("levelled %s: lowered %.1f mm" % (b.name, (origin[1] - WHEEL_Y * 100.0) * 10))
+        origin[1] = WHEEL_Y * 100.0
         wheels.append((jn, origin))
         extra = '\t\t<limit lower="" upper=""/>\n\t\t<wheel type="2:0" offset="+/0" color="#5A88FF/#231F20"/>'
         jtype = "revolute"

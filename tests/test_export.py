@@ -34,6 +34,17 @@ def test_good_folder(made):
     assert sorted(f.name for f in out.iterdir()) == ["robotfile.urdf", "unitycomp_0.stl"]
 
 
+def test_wheels_all_reach_the_floor(tmp_path):
+    """The game's wheels are rigid: one wheel a little higher than the rest never touches the floor, and the robot
+    spins when it strafes and slides after you let go."""
+    write_obj(tmp_path / "bot.obj", raised=.009); robot = open_robot(tmp_path / "bot.obj", tmp_path)
+    layout = make_layout(robot.model, robot.wheels)
+    assert export(robot, layout, layout.up, layout.fronts()[0], "x", tmp_path / "out") == []
+    r = ET.parse(tmp_path / "out/robotfile.urdf").getroot()
+    heights = {round(float(j.find("origin").get("xyz").split()[1]), 3) for j in r.findall("joint") if j.find("wheel") is not None}
+    assert len(heights) == 1
+
+
 def test_front_is_the_front(tmp_path):
     """In the game, the file's -Z is the robot's front and -X its left. Symmetric robots can't show a mistake here."""
     write_obj(tmp_path / "bot.obj", nose=True); robot = open_robot(tmp_path / "bot.obj", tmp_path)
@@ -74,3 +85,22 @@ def test_bad_files(tmp_path, capsys):
     assert main([str(tmp_path / "a.step"), "--front=+X"]) == 1 and "couldn't be read" in capsys.readouterr().err
     (tmp_path / "a.sldprt").write_text("")
     assert main([str(tmp_path / "a.sldprt"), "--front=+X"]) == 1 and "as STEP" in capsys.readouterr().err
+
+
+def test_detailed_screws_dont_ruin_the_beams(tmp_path):
+    """The Strafer: 3 million triangles, nearly all in screw threads. The plain beams used to fold up into splinters."""
+    write_obj(tmp_path / "bot.obj", grouped=False); n = sum(line.startswith("v ") for line in open(tmp_path / "bot.obj")); rng = np.random.default_rng(0)
+    a, z = np.meshgrid(np.linspace(0, 2 * np.pi, 90, endpoint=False), np.linspace(0, .02, 90), indexing="ij")
+    q = np.arange(90 * 89).reshape(90, 89); q = (np.arange(90)[:, None] * 90 + np.arange(89)); r = np.roll(q, -1, axis=0)
+    faces = np.stack([np.stack([q, r, r + 1], -1), np.stack([q, r + 1, q + 1], -1)]).reshape(-1, 3)
+    with open(tmp_path / "bot.obj", "a") as f:
+        for k in range(40):  # screws with wavy sides, standing in the chassis
+            rad = .003 + .0005 * np.sin(z * 4000 + a); c = rng.uniform([-.1, -.15], [.1, .15])
+            f.write(f"o screw{k}\n" + "".join(f"v {x:.6f} {y:.6f} {w:.6f}\n" for x, y, w in zip((rad * np.cos(a) + c[0]).ravel(), (rad * np.sin(a) + c[1]).ravel(), z.ravel())))
+            f.write("".join("f %d %d %d\n" % tuple(t + n + 1) for t in faces)); n += 8100
+    robot = open_robot(tmp_path / "bot.obj", tmp_path); layout = make_layout(robot.model, robot.wheels)
+    assert len(robot.model.tris) > 600000 and export(robot, layout, layout.up or "+Z", layout.fronts()[0], "x", tmp_path / "out") == []
+    tri = stl_points(tmp_path / "out/unitycomp_0.stl").reshape(-1, 3, 3); assert len(tri) < 72000
+    beam = np.ptp(tri, axis=1).max(1) > 100  # the chassis: its big triangles must still make a closed box
+    area = np.linalg.norm(np.cross(tri[beam, 1] - tri[beam, 0], tri[beam, 2] - tri[beam, 0]), axis=1).sum() / 2
+    assert area == pytest.approx(2 * (280 * 400 + 280 * 40 + 400 * 40), rel=.02)
