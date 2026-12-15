@@ -41,11 +41,19 @@ class Robot:
     repaired: bool = False  # `model` was changed, so it no longer matches model.blend
 
 
+def python() -> list[str]:
+    """The command that runs Python. The packaged app has no python of its own: its helper program,
+    robot-import, takes the same `script.py`, `-m module` and `-c code` arguments (see packaging/worker.py)."""
+    if getattr(sys, "frozen", False):
+        return [str(Path(sys.executable).with_name("robot-import" + (".exe" if os.name == "nt" else "")))]
+    return [sys.executable]
+
+
 def run(args: list, failed: str, *outputs: Path) -> str:
     """Run a Python script in a new process; `outputs` must exist afterwards."""
     for o in outputs: Path(o).unlink(missing_ok=True)
     flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
-    p = subprocess.run([sys.executable, *map(str, args)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    p = subprocess.run([*python(), *map(str, args)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                        text=True, encoding="utf-8", errors="replace", creationflags=flags)
     if p.returncode or not all(Path(o).is_file() for o in outputs):
         raise ImportFailed(failed, p.stdout[-6000:])

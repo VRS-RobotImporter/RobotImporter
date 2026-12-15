@@ -10,13 +10,12 @@ import os
 import shutil
 import signal
 import subprocess
-import sys
 import threading
 from dataclasses import replace
 from pathlib import Path
 
 from ..detect import find_candidates
-from ..pipeline import ImportFailed, Robot, load_model, save_model
+from ..pipeline import ImportFailed, Robot, load_model, python, save_model
 from .answer import Answer, AnswerError, resolve
 from .server import repaired
 
@@ -93,7 +92,7 @@ class Run:
         work = self.robot.work / "ai"; work.mkdir(exist_ok=True)
         npz, repairs, answer = work / "model.npz", 0, None
         save_model(self.robot.model, npz); model = load_model(npz)
-        server = [sys.executable, "-m", "robot_importer.ai.server", str(npz), self.robot.name]
+        server = [*python(), "-m", "robot_importer.ai.server", str(npz), self.robot.name]
         text = "Set up this robot." + (f"\n\n{self.request}" if self.request else "")
         calls, ended, said = {}, None, ""
         with open(work / "errors.txt", "w+b") as errors, open(work / "log.jsonl", "w", encoding="utf-8") as log:

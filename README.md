@@ -41,7 +41,17 @@ on your computer: all it can do is look at this robot, repair the copy in the ap
 
 Nothing else depends on it. Without Claude Code the button is greyed out, and you can even delete `src/robot_importer/ai/`.
 
-## Install and run
+## Download
+
+Get the newest version from the [Releases](../../releases) page. Everything it needs is inside: no Python or Blender to install.
+
+- **Windows:** download `RobotImporter-Windows.zip`, right-click it > Extract All, and open `Robot Importer.exe` in the
+  extracted folder. Windows may say it "protected your PC", because the program isn't signed: click More info > Run anyway.
+- **Linux:** download `RobotImporter-Linux.tar.gz`, extract it, and run `Robot Importer` in the extracted folder.
+
+`robot-import` in the same folder is the command line (see below).
+
+## Run from the source
 
 Install [uv](https://docs.astral.sh/uv/), then in this folder:
 
@@ -75,3 +85,13 @@ It works out the rest, and tells you if it can't. See `uv run robot-import --hel
 `Assets/Editor/`.
 
 Run the tests with `uv run pytest`.
+
+To build the downloadable program (Python and Blender included; it appears in `dist/`):
+
+```
+uv sync --group build
+uv run pyinstaller --noconfirm packaging/robot-importer.spec
+```
+
+It can only be built for the system you build it on. Pushing a tag such as `v0.1.0` builds it for Windows and Linux
+on GitHub and publishes the release (`.github/workflows/release.yml`).

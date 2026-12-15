@@ -239,10 +239,11 @@ def name_wheels(layout: Layout, up: str, front: str) -> dict[str, Wheel]:
 
 def make_spec(model: Model, layout: Layout, up: str, front: str) -> dict:
     """The joint description blender/pivots.py reads."""
+    named = name_wheels(layout, up, front)  # first: it checks that up and front make sense for this model
     left = np.cross(AXES[up], AXES[front])
     axis = {side: next(n for n, v in AXES.items() if np.allclose(v, s * left)) for side, s in (("left", 1), ("right", -1))}
     joints, centers = [], []
-    for name, w in sorted(name_wheels(layout, up, front).items()):
+    for name, w in sorted(named.items()):
         objects = [model.names[i] for i in w.objects]
         joints.append({"name": "wheel " + name, "objects": objects, "type": "wheel", "axis": axis[name.split()[1]]})
         if w.placed: joints[-1]["at"] = [float(v) for v in w.center]

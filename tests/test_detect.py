@@ -39,6 +39,7 @@ def test_names_and_spec():
     spec = make_spec(m, l, "+Z", "+Y")
     assert {j["name"]: j["axis"] for j in spec["joints"]}["wheel front left"] == "-X"
     with pytest.raises(LayoutError): make_spec(m, l, "+Z", "+X")
+    with pytest.raises(LayoutError, match="Front must be"): make_spec(m, l, "+Z", "+Z")  # front along up
 
 
 def test_wrong_wheel_count():

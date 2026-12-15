@@ -1,0 +1,74 @@
+# Builds Robot Importer for Windows and Linux, with Python and Blender inside, and publishes a release.
+#   git tag v0.1.0 && git push origin v0.1.0      builds, tests and makes the "v0.1.0" release
+#   Actions > Release > Run workflow              builds and tests only; the downloads are on the run's page
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            package: RobotImporter-Windows.zip
+          # The oldest Linux GitHub offers, so the program runs on as many Linux systems as possible
+          - os: ubuntu-22.04
+            package: RobotImporter-Linux.tar.gz
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Install
+        run: uv sync --frozen --group build --python 3.11
+      - name: Test
+        run: uv run pytest -q
+      - name: Build
+        run: uv run pyinstaller --noconfirm --log-level WARN packaging/robot-importer.spec
+      - name: Try the built program on a small robot
+        run: |
+          uv run python -c "import sys; sys.path.insert(0, 'tests'); from robots import write_obj; write_obj('try.obj')"
+          "dist/Robot Importer/robot-import" try.obj --front=+Z --out tried
+          test -s tried/robotfile.urdf && test -s tried/unitycomp_0.stl
+      - name: Package
+        working-directory: dist
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then 7z a -tzip -mx=5 "${{ matrix.package }}" "Robot Importer" > /dev/null
+          else tar czf "${{ matrix.package }}" "Robot Importer"; fi
+          ls -l "${{ matrix.package }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.package }}
+          path: dist/${{ matrix.package }}
+          compression-level: 0
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            RobotImporter-Windows.zip
+            RobotImporter-Linux.tar.gz
+          body: |
+            Turns a robot CAD model into a folder the game can load. Everything it needs is inside: no Python or Blender to install.
+
+            **Windows:** download `RobotImporter-Windows.zip`, right-click it > Extract All, and open `Robot Importer.exe` in the extracted folder. Windows may say it "protected your PC" because the program isn't signed: click More info > Run anyway.
+
+            **Linux:** download `RobotImporter-Linux.tar.gz`, extract it, and run `Robot Importer` in the extracted folder.
+
+            `robot-import` in the same folder is the command line: `robot-import --help`.
