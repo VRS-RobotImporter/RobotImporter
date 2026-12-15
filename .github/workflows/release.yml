@@ -28,6 +28,11 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - name: Install
         run: uv sync --frozen --group build --python 3.11
+      # GitHub's machines have no screen or graphics card: the tests draw the robot (VTK) and load Qt
+      - name: Linux libraries for Qt
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libegl1 libxkbcommon0 > /dev/null
+      - uses: pyvista/setup-headless-display-action@v4
       - name: Test
         run: uv run pytest -q
       - name: Build
