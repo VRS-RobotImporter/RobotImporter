@@ -1,6 +1,6 @@
 [project]
 name = "robot-importer"
-version = "0.1.0"
+version = "0.1.1"
 description = "Turn a robot CAD model into a folder the VRS / Virtual FTC robot importer can load"
 readme = "README.md"
 # Blender's Python library only runs on the Python version it was built for.

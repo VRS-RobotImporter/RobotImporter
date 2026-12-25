@@ -189,7 +189,7 @@ class Window(QMainWindow):
         self.yes_no("Does it pick up game pieces?", "picks_up")
 
     def step_pickup_side(self):
-        self.choose("Which side do the pieces go in?", "Anything that touches the green area gets picked up.", "pickup", SIDES)
+        self.choose("Which side do the pieces go in?", "Pollen that touches the green area gets picked up. On the website, nectar was left on the floor when tested.", "pickup", SIDES)
 
     def step_shoots(self):
         self.yes_no("Does it shoot them?", "shoots")

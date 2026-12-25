@@ -1,7 +1,7 @@
 """Adds "picks up on this side" and "shoots that way" to a finished game folder.
 
-The game doesn't simulate rollers or flywheels. A robot picks up with an invisible box: while the intake motor runs, any
-game piece touching the box is held. It shoots by pushing held pieces out of a second box, along that box's forward axis.
+The game doesn't simulate rollers or flywheels. A robot picks up with an invisible box: while the intake motor runs, pollen
+touching the box is held. (When tested, the website's game left nectar on the floor.) It shoots by pushing held pieces out of a second box, along that box's forward axis.
 So two boxes and two motors are all it takes, and the robot's size says where the boxes go.
 """
 from __future__ import annotations

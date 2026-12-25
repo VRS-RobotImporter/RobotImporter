@@ -17,11 +17,11 @@ your Downloads. In the game, click **Import** on the robot selection screen and 
 | Key | |
 |---|---|
 | W A S D, Q E | Drive, turn |
-| R (hold) | Pick up, up to 4 pieces |
+| R (hold) | Pick up pollen, up to 4 pieces |
 | V (hold) | Shoot |
 | F | Drop |
 
-The whole side of the robot picks up, and pieces are launched from just above the robot. The game doesn't simulate
+The whole side of the robot picks up pollen, but on the website nectar was left on the floor when tested. Pieces are launched from just above the robot. The game doesn't simulate
 rollers or flywheels, so your CAD model doesn't need to have them. **Arms, lifts and turrets don't move yet**: they are
 part of the chassis. A turret still aims, but you won't see it turn. You can set those up by hand with the [scripts](docs/scripts.md).
 
