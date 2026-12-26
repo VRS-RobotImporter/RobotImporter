@@ -3,6 +3,7 @@ import xml.etree.ElementTree as ET
 import numpy as np
 import pytest
 
+from robot_importer.hold_path import BALL, as_text, hold_path
 from robot_importer.mechanisms import (DISTANCES, LIP_HEIGHT, POLLEN_MASS, SIDES, TOP_HEIGHT, TOP_SETBACK, TURRET, Mechanisms, add_mechanisms,
                                        aim, fly, intake_box, lob)
 
@@ -79,3 +80,33 @@ def test_no_mechanisms_changes_nothing(tmp_path):
     before = (folder(tmp_path) / "robotfile.urdf").read_text()
     add_mechanisms(tmp_path, Mechanisms())
     assert (tmp_path / "robotfile.urdf").read_text() == before
+
+
+def shell(lo, hi):  # an open-topped box: the two side walls and the floor
+    (x, y, z), (X, Y, Z) = lo, hi
+    quads = [[(w, y, z), (w, Y, z), (w, Y, Z), (w, y, Z)] for w in (x, X)] + [[(x, y, z), (X, y, z), (X, y, Z), (x, y, Z)]]
+    return np.array([[q[a], q[b], q[c]] for q in quads for a, b, c in ((0, 1, 2), (0, 2, 3))], float)
+
+
+@pytest.mark.parametrize("hi", [HI, [200, 120, 220]])  # a tall robot, and one too low to hold a piece above the others
+@pytest.mark.parametrize("side", SIDES)
+def test_held_pieces_sit_inside_without_overlapping(side, hi):
+    path = np.array(hold_path(shell(LO, hi), LO, hi, side, 4)); held = path[:4]
+    assert len(path) >= 4 and (path >= np.array(LO) + BALL - 1).all() and (path <= np.array(hi) - BALL + 1).all()
+    gaps = [np.linalg.norm(a - b) for i, a in enumerate(held) for b in held[:i]]
+    assert min(gaps) > 2 * BALL - 1
+    k, sign = {"left": (0, 1), "right": (0, -1), "front": (2, 1), "back": (2, -1)}[side]
+    assert (path[-1][k] - path[0][k]) * sign > 0  # new pieces come in at the intake
+
+
+def test_the_next_shot_stays_below_the_parts_around_it():
+    tower = shell([-200, 0, -250], [200, 500, -230])  # something tall at the back must not lift it out of a low chassis
+    path = hold_path(np.vstack([shell([-70, 0, -250], [70, 250, 220]), tower]), LO, [200, 500, 220], "front", 4)
+    assert path[0][1] <= 250 - BALL
+
+
+def test_path_text_has_the_back_at_plus_z(tmp_path):
+    assert as_text([np.array([1, 2.04, 3]), np.array([0, 5, -6])]) == "1 2 -3;0 5 6"
+    add_mechanisms(folder(tmp_path), Mechanisms("front", "back"))
+    text = ET.parse(tmp_path / "robotfile.urdf").getroot().find("collider/store").get("hold_path")
+    assert all(len([float(v) for v in p.split(" ")]) == 3 for p in text.split(";"))

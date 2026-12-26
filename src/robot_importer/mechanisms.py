@@ -14,6 +14,7 @@ from pathlib import Path
 import numpy as np
 
 from .checks import stl_points
+from .hold_path import as_text, hold_path
 
 SIDES = ("front", "back", "left", "right")
 TURRET = "turret"  # shoots at the closer of its team's two bins, whichever way the robot faces
@@ -52,6 +53,11 @@ def robot_bounds(folder: Path, root: ET.Element) -> tuple[np.ndarray, np.ndarray
         points.append(np.array([c - size, c + size]))
     all_ = np.vstack(points) * [-1, 1, -1]  # in the file, left is -X and front is -Z
     return all_.min(0), all_.max(0)
+
+
+def robot_triangles(folder: Path) -> np.ndarray:
+    """Every corner of every triangle, in the same frame as robot_bounds."""
+    return np.vstack([np.zeros((0, 3)), *map(stl_points, sorted(folder.glob("*.stl")))]) * [-1, 1, -1]
 
 
 def intake_box(lo, hi, side: str) -> tuple[np.ndarray, np.ndarray]:
@@ -121,7 +127,8 @@ def add_mechanisms(folder, m: Mechanisms) -> None:
 
     box = _box(root, "Intake", *intake_box(lo, hi, m.pickup))
     # <store> has to come first, or the game holds one piece whatever the limit says
-    ET.SubElement(box, "store", limit=str(HOLDS), type="pile", stack_direction="0 60 0")
+    ET.SubElement(box, "store", limit=str(HOLDS), type="pile", stack_direction="0 60 0",
+                  hold_path=as_text(hold_path(robot_triangles(folder), lo, hi, m.pickup, HOLDS)))
     _run_by(ET.SubElement(box, "intake", delay="0.2"), "intake")
     if m.shoot:
         top = hi[1] + ABOVE_ROBOT
