@@ -22,7 +22,7 @@ your Downloads. In the game, click **Import** on the robot selection screen and 
 | W A S D, Q E | Drive, turn |
 | R (hold) | Pick up pollen, up to 4 pieces. The downloaded game (v0.2.0 or newer) shows them inside the robot |
 | V (hold) | Shoot |
-| T (hold) | Shoot nectar, with two shooters |
+| G (hold) | Shoot nectar, with two shooters |
 | N | Flip the bar down and up |
 | B | Slide the blocker up and down |
 | F | Drop |

@@ -333,7 +333,7 @@ class Window(QMainWindow):
         """What to press in the game."""
         keys = ["<b>W A S D</b> to drive, <b>Q E</b> to turn"]
         if self.picks_up: keys.append("Hold <b>R</b> to pick up" + (", hold <b>V</b> to shoot" if self.shoots else ", press <b>F</b> to drop"))
-        if self.shoots and self.picks_up and self.dual and not self.website: keys.append("Hold <b>T</b> to shoot nectar")
+        if self.shoots and self.picks_up and self.dual and not self.website: keys.append("Hold <b>G</b> to shoot nectar")
         if self.bar and not self.website: keys.append("<b>N</b> to flip the bar down and up")
         if self.blocker and not self.website: keys.append("<b>B</b> to slide the blocker up and down")
         return keys
