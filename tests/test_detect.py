@@ -51,3 +51,12 @@ def test_no_wheels():
     m = model(); keep = m.part == m.names.index("frame.1")
     m = type(m)(m.names, m.parents, m.verts, m.tris[keep], m.part[keep], m.root)
     assert find_drive_wheels(find_candidates(m)) == []
+
+
+def test_two_plain_and_two_wider_wheels():
+    """Plain wheels in front and omni wheels behind: the same size, but not the same width."""
+    import numpy as np
+    from robot_importer.detect import Wheel, find_drive_wheels
+    ws = [Wheel((i,), frozenset([i]), np.array([x, y, .05]), 0, .1, .025 if y > 0 else .039, False) for i, (x, y) in enumerate([(-.16, .14), (.16, .14), (-.17, -.14), (.17, -.14)])]
+    assert len(find_drive_wheels(ws)) == 4
+    ws[0].width = .09; assert find_drive_wheels(ws) == []

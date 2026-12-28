@@ -6,10 +6,13 @@ load. It works offline (except the optional AI helper), and you don't need to in
 Drop in a STEP file and answer one question at a time. Each one starts with a best guess, and you can always go back.
 
 1. Is this the front?
-2. Does it pick up game pieces? Which side do they go in?
-3. Does it shoot them? If it has a spinning turret, it aims at your closest bin by itself. If not, which way does it
-   shoot, and how far from the hive? Shots are aimed at the raised bin.
-4. What's it called?
+2. Where will you play: the downloaded game or the website?
+3. Does it pick up game pieces? Which side do they go in?
+4. Does it shoot them? With one shooter or two, with spinning wheels or a catapult, on a turret or not, which way, and how
+   far from the hive? Shots are aimed at the raised bin.
+5. Does it have a flip-down bar, or a blocker that slides up? The parts I think move turn orange. Click a part to change that.
+6. Can it drive sideways?
+7. What's it called?
 
 It only asks about the wheels, or which way is up, if it can't work those out itself. The robot is saved as a folder in
 your Downloads. In the game, click **Import** on the robot selection screen and drop the folder in.
@@ -19,13 +22,26 @@ your Downloads. In the game, click **Import** on the robot selection screen and 
 | W A S D, Q E | Drive, turn |
 | R (hold) | Pick up pollen, up to 4 pieces. The downloaded game (v0.2.0 or newer) shows them inside the robot |
 | V (hold) | Shoot |
+| T (hold) | Shoot nectar, with two shooters |
+| N | Flip the bar down and up |
+| B | Slide the blocker up and down |
 | F | Drop |
 
-The whole side of the robot picks up pollen, but on the website nectar was left on the floor when tested. Pieces are launched from just above the robot. The game doesn't simulate
-rollers or flywheels, so your CAD model doesn't need to have them. **Arms, lifts and turrets don't move yet**: they are
-part of the chassis. A turret still aims, but you won't see it turn. You can set those up by hand with the [scripts](docs/scripts.md).
+Turrets, flip-down bars, blockers and a second shooter only work in the downloaded game (v0.3.0 or newer). The website's
+game can't move them yet, so there a robot has one shooter that shoots one way.
 
-It needs 4 matching wheels on a level rectangle, lined up with the model's axes. It also opens `.zip` (with one model
+The whole side of the robot picks up pollen, but on the website nectar was left on the floor when tested. Pieces are launched
+from just above the robot. The game doesn't simulate rollers or flywheels, so your CAD model doesn't need to have them.
+
+**Names help.** The first guesses come from the names of your parts and their shapes: "intake", "shooter hood", "turret",
+"catapult", "carousel", "intake bar arm" and "blocker" are all understood. The hood shows which way it shoots. If there is
+none, the app says that it can't tell. It should give the same answers as the
+[C# Robot Importer](https://github.com/jweiland1/claudeimporter) does.
+
+**Held pieces in the wrong place?** Import again on the command line with `--held` and a place for each piece: forward, left
+and up in mm from the middle of the wheels, such as `--held="60,0,130;60,75,130;60,-75,130;-20,0,130"`.
+
+It needs 4 wheels on a level rectangle (two pairs of different widths are fine), lined up with the model's axes. It also opens `.zip` (with one model
 inside), `.glb`, `.gltf`, `.fbx`, `.obj` and `.blend`.
 
 ## Let AI do it (optional)
@@ -64,7 +80,7 @@ The first run downloads the right Python and everything else and uses about 2 GB
 Without a window, for example to convert many robots:
 
 ```
-uv run robot-import robot.step --front=+Z --pickup front --shoot front --distance far
+uv run robot-import robot.step --front=+Z --distance far
 ```
 
 It works out the rest, and tells you if it can't. See `uv run robot-import --help`.
@@ -76,7 +92,10 @@ It works out the rest, and tells you if it can't. See `uv run robot-import --hel
 | `app.py`, `cli.py` | The window and the command line |
 | `detect.py` | Finds the wheels from their shape, and which way is up from the mecanum rollers (an X seen from above) |
 | `pipeline.py` | Runs each step; Blender's library (`bpy`) runs in a separate process |
-| `mechanisms.py` | Adds picking up and shooting to the game folder |
+| `parts.py`, `movers.py` | Look at the parts' names and shapes to find the intake, the shooter and what moves |
+| `hold_path.py` | Finds room inside the robot for held pieces |
+| `mechanisms.py` | Adds picking up, shooting and the parts that move to the game folder |
+| `step_names.py` | Gets the parts' real names when a STEP file only has placeholders |
 | `checks.py` | Checks the finished folder against the [rules the game needs](docs/scripts.md) |
 | `blender/` | The conversion scripts |
 | `ai/` | The optional AI helper: `agents.py` runs the AI's program (add others there), `server.py` has the tools it gets, `repair.py` fixes models, `answer.py` checks everything it says, `panel.py` is the side panel |

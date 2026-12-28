@@ -24,7 +24,9 @@ from vtkmodules.vtkRenderingCore import vtkCellPicker
 
 from .detect import AXES, LayoutError, find_drive_wheels, make_layout
 from .mechanisms import (ABOVE_ROBOT, BIN_WIDTH, DISTANCES, LIP_HEIGHT, REACH_IN, REACH_OUT, SIDES, TOP_HEIGHT, TOP_SETBACK,
-                         TURRET, Mechanisms, fly, lob)
+                         TURRET, Mechanisms, facing, fly, shot)
+from .movers import find, find_bar, find_blocker
+from .parts import look_at
 from .pipeline import OPENABLE, TEMP, ImportFailed, export, open_robot
 
 try: from .ai.panel import AiPanel
@@ -33,6 +35,9 @@ except ImportError: AiPanel = None  # the AI helper is optional
 GREY, ORANGE, GREEN, BLUE = (176, 182, 190), (255, 140, 0), "#1a9850", "#1f6feb"
 FROM = {"near": "About 2 feet from the hive.", "medium": "About 3 and a half feet from the hive, where the robot starts.",
         "far": "About 5 feet from the hive."}
+
+TURNS = {"All the way round": "360", "270 degrees": "-135..135", "180 degrees": "-90..90", "90 degrees": "-45..45"}
+MOVING = {"bar parts": "swings", "blocker parts": "slides", "turret parts": "turns"}  # screens where you click the parts that move
 
 STYLE = """
 QMainWindow { background: #f4f7fa; }
@@ -118,14 +123,65 @@ class Window(QMainWindow):
         self.up = self.front = None; self.fix_wheels = self.ask_up = False
         self.picks_up, self.pickup, self.shoots, self.shoot, self.distance = True, "front", True, "front", "medium"
         self.turret = False
+        self.website = self.dual = self.catapult = self.bar = self.blocker = False; self.mecanum, self.range = True, "360"
+        self.swings = self.slides = self.turns = None  # the objects the owner says move; None: the ones I found
+        self.solids = self.looked = None; self.sure = True
+
+    def guess(self):
+        """Look at the names and shapes of the parts once the wheels and the front are known. Every answer stays a guess until it's asked."""
+        for_ = (self.up, self.front, *(w.objects for w in self.robot.wheels), id(self.robot.model))
+        if self.looked == for_: self.go_next(); return
+        model, layout, up, front = self.robot.model, self.layout_, self.up, self.front
+
+        def work(step):
+            step("Looking for the intake, the shooter and the parts that move"); r = look_at(model, layout, up, front)
+            f = find(r); return r, f, find_bar(r, f.pickup), find_blocker(r)
+
+        def then(result):
+            self.solids, f, bar, blocker = result; self.looked = for_; self.bars = {f.pickup: bar}
+            self.pickup, self.shoot, self.sure, self.turret = f.pickup, f.shoot, f.sure, f.turret
+            self.dual, self.catapult, self.blocker, self.bar, self.mecanum = f.dual, f.catapult, f.has_blocker, bar is not None, self.solids.mecanum
+            self.found_blocker, self.found_turret = blocker, f.turns; self.swings = self.slides = self.turns = None
+            self.step = "front"; self.go_next()
+        self.start("Looking at the parts...", work, then)
+
+    def moving(self) -> list[int]:
+        """The objects that move on this screen: the owner's choice, or what I found."""
+        mine = getattr(self, MOVING[self.step])
+        if mine is not None: return mine
+        got = {"bar parts": self.found_bar, "blocker parts": lambda: self.found_blocker,
+               "turret parts": lambda: self.found_turret}[self.step]()
+        return [p.index for p in got.parts] if got else []
+
+    def found_bar(self):
+        side = self.pickup if self.picks_up else None
+        if side not in self.bars: self.bars[side] = find_bar(self.solids, side)
+        return self.bars[side]
+
+    def toggle_moving(self, index):
+        solids = {p.index: p for p in self.solids.parts}
+        if index not in solids: self.hint.setText("That's a wheel, or a loose part I left out. Click a part that moves."); return
+        group = [index]
+        if self.step == "turret parts" and "/" in solids[index].path:  # a turret is many parts: take its whole assembly
+            top = solids[index].path.split("/")[0]; group = [i for i, p in solids.items() if p.path.split("/")[0] == top]
+        now = self.moving(); setattr(self, MOVING[self.step], [i for i in now if i not in group] if index in now else now + [i for i in group if i not in now])
+        self.show_step(self.step)
 
     def steps(self):
         s = ["wheels"] if self.fix_wheels or not self.layout_ else []
         s += ["up"] if self.ask_up else []
-        s += ["front", "picks up"]
+        s += ["front", "where", "picks up"]; here = not self.website  # the website's game can't move anything or use two shooters
         if self.picks_up: s += ["pickup side", "shoots"]
-        if self.picks_up and self.shoots: s += ["turret"] if self.turret else ["turret", "shoot side", "distance"]
-        return s + ["name"]
+        if self.picks_up and self.shoots:
+            s += ["dual"] if here else []
+            s += ["kind", "turret"]
+            if not self.turret: s += ["shoot side"]
+            elif here: s += ["turret range", "turret parts"]
+            s += ["distance"]
+        if here:
+            s += ["bar", "bar parts"] if self.bar else ["bar"]
+            s += ["blocker", "blocker parts"] if self.blocker else ["blocker"]
+        return s + ["drive", "name"]
 
     def go_next(self):
         s = self.steps(); self.show_step(s[s.index(self.step) + 1])
@@ -182,23 +238,65 @@ class Window(QMainWindow):
     def step_front(self):
         notes = " ".join(self.layout_.warnings)
         self.screen("Is this the front?", notes or "The green arrow shows which way your robot drives forward.", None,
-                    [button("Yes", self.go_next, "main"), button("No, it's the other end", self.turn_round)],
+                    [button("Yes", self.guess, "main"), button("No, it's the other end", self.turn_round)],
                     [button("It's upside down", self.flip, "link"), button("The wheels are wrong", self.wrong_wheels, "link")])
+
+    def step_where(self):
+        here, there = (button(t, lambda v=v: self.answer(website=v), "main" if self.website == v else "")
+                       for t, v in (("The game I downloaded", False), ("The website", True)))
+        self.screen("Where will you play?", "The downloaded game can also turn turrets, slide blockers, swing flip-down bars and use two shooters. The website's can't yet.",
+                    None, [here, there])
 
     def step_picks_up(self):
         self.yes_no("Does it pick up game pieces?", "picks_up")
 
     def step_pickup_side(self):
-        self.choose("Which side do the pieces go in?", "Pollen that touches the green area gets picked up. On the website, nectar was left on the floor when tested.", "pickup", SIDES)
+        self.choose("Which side do the pieces go in?", "Pollen that touches the green area gets picked up." + (" On the website, nectar was left on the floor when tested." if self.website else ""), "pickup", SIDES)
 
     def step_shoots(self):
         self.yes_no("Does it shoot them?", "shoots")
 
     def step_turret(self):
-        self.yes_no("Does your turret spin?", "turret", "If it does, it aims at your closest bin by itself. No turret? Choose No.")
+        self.yes_no("Does your shooter turn on a turret?", "turret", "The website's game can't turn it, so there it shoots straight ahead." if self.website else
+                    "If it does, it aims at your closest bin by itself. No turret? Choose No.")
+
+    def step_dual(self):
+        one, two = (button(t, lambda v=v: self.answer(dual=v), "main" if self.dual == v else "")
+                    for t, v in (("One, for pollen", False), ("Two, for pollen and nectar", True)))
+        self.screen("How many shooters does it have?", "With one shooter it picks up pollen only.", None, [one, two])
+
+    def step_kind(self):
+        fly_, cat = (button(t, lambda v=v: self.answer(catapult=v), "main" if self.catapult == v else "") for t, v in (("Spinning wheels", False), ("A catapult", True)))
+        self.screen("What throws the pieces?", "", None, [fly_, cat])
+
+    def step_turret_range(self):
+        def pick(v): self.range = v; self.show_step(self.step)
+        row = []
+        for text, v in TURNS.items():
+            b = button(text, lambda v=v: pick(v)); b.setCheckable(True); b.setChecked(self.range == v); row.append(b)
+        self.screen("How far can the turret turn?", "The middle of its turn is the robot's front.", None, [*row, button("Next", self.go_next, "main")])
+
+    def step_turret_parts(self): self.pick_parts("Which parts turn with the turret?", "Click an assembly to add it or take it off.")
+
+    def step_bar(self): self.yes_no("Does it have a flip-down bar?", "bar", "A bar that swings down to knock pollen off the flower or pull it in.")
+
+    def step_bar_parts(self): self.pick_parts("Which parts swing down?", "Leave out its servos, gears and stops. Click a part to add it or take it off.")
+
+    def step_blocker(self): self.yes_no("Does it have a blocker that slides up?", "blocker", "Something tall that goes up to block shots.")
+
+    def step_blocker_parts(self): self.pick_parts("Which parts slide up?", "Leave out rails, servos and guides that stay where they are. Click a part to add it or take it off.")
+
+    def pick_parts(self, title, hint):
+        n = len(self.moving())
+        self.screen(title, f"{'The orange parts move' if n else 'I found none, so nothing will move'}. {hint}", None, [button("Next", self.go_next, "main")],
+                    [button("Use my first guess", self.first_guess, "link")] if getattr(self, MOVING[self.step]) is not None else [])
+
+    def first_guess(self): setattr(self, MOVING[self.step], None); self.show_step(self.step)
+
+    def step_drive(self): self.yes_no("Can it drive sideways?", "mecanum", "Robots with mecanum wheels can. With plain wheels it only drives forward, back and turns.")
 
     def step_shoot_side(self):
-        self.choose("Which way does it shoot?", "", "shoot", SIDES)
+        self.choose("Which way does it shoot?", "" if self.sure else "I couldn't tell from your CAD, so please check this one.", "shoot", SIDES)
 
     def step_distance(self):
         self.choose("How far from the hive does it shoot?", FROM[self.distance] + " It aims for the raised bin.", "distance", DISTANCES)
@@ -235,6 +333,9 @@ class Window(QMainWindow):
         """What to press in the game."""
         keys = ["<b>W A S D</b> to drive, <b>Q E</b> to turn"]
         if self.picks_up: keys.append("Hold <b>R</b> to pick up" + (", hold <b>V</b> to shoot" if self.shoots else ", press <b>F</b> to drop"))
+        if self.shoots and self.picks_up and self.dual and not self.website: keys.append("Hold <b>T</b> to shoot nectar")
+        if self.bar and not self.website: keys.append("<b>N</b> to flip the bar down and up")
+        if self.blocker and not self.website: keys.append("<b>B</b> to slide the blocker up and down")
         return keys
 
     def show_folder(self): QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.out)))
@@ -275,14 +376,15 @@ class Window(QMainWindow):
         if e.type() == QEvent.Type.MouseButtonPress and e.button() == Qt.MouseButton.LeftButton: self.press = e.position()
         elif e.type() == QEvent.Type.MouseButtonRelease and e.button() == Qt.MouseButton.LeftButton and self.press is not None:
             moved = (e.position() - self.press).manhattanLength(); self.press = None
-            if moved < 5 and self.robot and not self.job and self.step == "wheels": self.click(e.position().x(), e.position().y())
+            if moved < 5 and self.robot and not self.job and (self.step == "wheels" or self.step in MOVING): self.click(e.position().x(), e.position().y())
         return super().eventFilter(obj, e)
 
     def click(self, x, y):
         scale = self.view.interactor.devicePixelRatioF()
         height = self.view.render_window.GetSize()[1]
         if not self.picker.Pick(x * scale, height - y * scale - 1, 0, self.view.renderer) or self.picker.GetCellId() < 0: return
-        self.toggle_part(int(self.robot.model.part[self.picker.GetCellId()]))
+        part = int(self.robot.model.part[self.picker.GetCellId()])
+        self.toggle_part(part) if self.step == "wheels" else self.toggle_moving(part)
 
     def toggle_part(self, part):
         hits = [w for w in self.robot.candidates if part in w.parts]
@@ -328,6 +430,7 @@ class Window(QMainWindow):
         color = np.full((len(m.tris), 3), GREY, np.uint8)
         if self.step in ("wheels", "front", "up"):
             color[np.isin(m.part, [p for w in self.robot.wheels for p in w.parts])] = ORANGE
+        if self.step in MOVING: color[np.isin(m.part, self.moving())] = ORANGE
         self.mesh.cell_data["color"] = color
         for n in ("arrow", "label", "zone", "path", "bin"): self.view.remove_actor(n, render=False)
         if self.layout_ and self.step not in ("wheels", "start", "done"):
@@ -350,10 +453,10 @@ class Window(QMainWindow):
                 a[v], b[v] = sorted((floor * up[v], top * up[v]))
                 self.view.add_mesh(pv.Box(bounds=np.c_[a, b].ravel()), name="zone", color=GREEN, show_edges=True, **{**show, "opacity": 0.45})
             if self.step in ("shoot side", "distance"):
-                d = ways[self.shoot]; base = on_floor((lo + hi) / 2); height = edge(up) @ up - floor + ABOVE_ROBOT / 1000
+                d = ways[facing(self.range) if self.turret else self.shoot]; base = on_floor((lo + hi) / 2); height = edge(up) @ up - floor + ABOVE_ROBOT / 1000
                 point = lambda out, high: base + d * out + up * high
                 if self.step == "distance":
-                    away = DISTANCES[self.distance]; speed, angle = lob(away, height)
+                    away = DISTANCES[self.distance]; speed, angle = shot(away, height, self.catapult)
                     path = fly(speed * np.cos(np.radians(angle)), speed * np.sin(np.radians(angle)), height, LIP_HEIGHT + 0.05)
                     wide = np.cross(up, d) * BIN_WIDTH / 2; lip, top = point(away, LIP_HEIGHT), point(away + TOP_SETBACK, TOP_HEIGHT)
                     ring = np.array([lip - wide, lip + wide, top + wide, top - wide, lip - wide])
@@ -370,7 +473,7 @@ class Window(QMainWindow):
             w = self.directions()
             # on the distance screen, look from the side the ball doesn't come towards
             look = 1.0 * w["front"] + 0.8 * w["left"] + 0.9 * up
-            if self.step == "distance": look = np.cross(up, w[self.shoot]) * (1 if self.shoot in ("back", "right") else -1) + 0.45 * up
+            if self.step == "distance": look = np.cross(up, w[side := facing(self.range) if self.turret else self.shoot]) * (1 if side in ("back", "right") else -1) + 0.45 * up
         else: look = np.array([1.0, -1.2, 0.8])
         c = np.array(self.mesh.center)
         self.view.camera_position = [tuple(c + look), tuple(c), tuple(up)]
@@ -383,7 +486,11 @@ class Window(QMainWindow):
         out = self.new_folder(name)
         robot, layout, up, front = self.robot, self.layout_, self.up, self.front
         shoot = None if not (self.picks_up and self.shoots) else TURRET if self.turret else self.shoot
-        does = Mechanisms(self.pickup if self.picks_up else None, shoot, self.distance)
+        chosen = lambda v: tuple(v) if v else None
+        # nothing left orange: the owner says that nothing moves
+        does = Mechanisms(self.pickup if self.picks_up else None, shoot, self.distance, self.website, self.dual, self.catapult, self.range, "front" if self.turns == [] else "auto",
+                          turret_parts=chosen(self.turns), bar=self.bar and self.swings != [], bar_parts=chosen(self.swings) if self.bar else None, bar_only=True,
+                          blocker=self.blocker and self.slides != [], blocker_parts=chosen(self.slides) if self.blocker else None, mecanum=self.mecanum)
         self.start("Making your robot...", lambda step: (export(robot, layout, up, front, name, out, step, does), out), self.saved)
 
     def new_folder(self, name) -> Path:

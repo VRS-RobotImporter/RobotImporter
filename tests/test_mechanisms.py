@@ -61,7 +61,7 @@ def test_writes_boxes_and_motors(tmp_path, side):
 
 
 def test_turret_pushes_straight_up_with_a_negative_strength(tmp_path):
-    add_mechanisms(folder(tmp_path), Mechanisms("front", TURRET))
+    add_mechanisms(folder(tmp_path), Mechanisms("front", TURRET, turret_aim="game"))
     shooter = ET.parse(tmp_path / "robotfile.urdf").getroot().findall("collider")[1]
     strength = float(shooter.find("output").get("velocity").split()[0])
     push = forward([float(v) for v in shooter.find("origin").get("rpy").split()]) * strength / POLLEN_MASS
@@ -91,7 +91,7 @@ def shell(lo, hi):  # an open-topped box: the two side walls and the floor
 @pytest.mark.parametrize("hi", [HI, [200, 120, 220]])  # a tall robot, and one too low to hold a piece above the others
 @pytest.mark.parametrize("side", SIDES)
 def test_held_pieces_sit_inside_without_overlapping(side, hi):
-    path = np.array(hold_path(shell(LO, hi), LO, hi, side, 4)); held = path[:4]
+    path = np.array(hold_path(shell(LO, hi), LO, hi, side, 4)[0]); held = path[:4]
     assert len(path) >= 4 and (path >= np.array(LO) + BALL - 1).all() and (path <= np.array(hi) - BALL + 1).all()
     gaps = [np.linalg.norm(a - b) for i, a in enumerate(held) for b in held[:i]]
     assert min(gaps) > 2 * BALL - 1
@@ -101,7 +101,7 @@ def test_held_pieces_sit_inside_without_overlapping(side, hi):
 
 def test_the_next_shot_stays_below_the_parts_around_it():
     tower = shell([-200, 0, -250], [200, 500, -230])  # something tall at the back must not lift it out of a low chassis
-    path = hold_path(np.vstack([shell([-70, 0, -250], [70, 250, 220]), tower]), LO, [200, 500, 220], "front", 4)
+    path, _ = hold_path(np.vstack([shell([-70, 0, -250], [70, 250, 220]), tower]), LO, [200, 500, 220], "front", 4)
     assert path[0][1] <= 250 - BALL
 
 

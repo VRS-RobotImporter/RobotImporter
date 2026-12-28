@@ -14,7 +14,9 @@ import numpy as np
 
 from .checks import check_folder
 from .detect import Layout, Model, Wheel, find_candidates, find_drive_wheels, make_layout, make_spec
-from .mechanisms import Mechanisms, add_mechanisms
+from .mechanisms import Mechanisms, add_mechanisms, make_plan
+from .parts import look_at
+from .step_names import restore_names
 
 SCRIPTS = Path(__file__).parent / "blender"
 STEP = {".step", ".stp"}
@@ -95,6 +97,7 @@ def open_robot(path, work, step=lambda text: None) -> Robot:
         glb = work / "model.glb"
         run(["-c", "import sys, cascadio; cascadio.step_to_glb(sys.argv[1], sys.argv[2], 0.2, 0.5)", path, glb],
             "The STEP file couldn't be read. Try exporting it again from your CAD program.", glb)
+        restore_names(path, glb)
         path = glb
     step("Preparing the model")
     blend, npz = work / "model.blend", work / "model.npz"
@@ -106,14 +109,18 @@ def open_robot(path, work, step=lambda text: None) -> Robot:
 
 
 def export(robot: Robot, layout: Layout, up: str, front: str, name: str, out, step=lambda text: None,
-           mechanisms: Mechanisms = Mechanisms()) -> list[str]:
-    """Write the game folder to `out`. Returns any problems found in it (empty means good)."""
+           mechanisms: Mechanisms = Mechanisms(), tell=lambda text: None) -> list[str]:
+    """Write the game folder to `out`. Returns any problems found in it (empty means good). `tell` gets what was found out on the way."""
     out = Path(out)
     if out.exists() and (not out.is_dir() or (any(out.iterdir()) and not (out / "robotfile.urdf").exists())):
         raise ImportFailed(f"{out} already has other files in it. Choose a new or empty folder.")
     spec, pivoted, made = robot.work / "spec.json", robot.work / "pivoted.blend", robot.work / "game"
     spec.write_text(json.dumps(make_spec(robot.model, layout, up, front), indent=2), encoding="utf-8")
     shutil.rmtree(made, ignore_errors=True)
+    step("Looking for the parts that move")
+    plan = make_plan(look_at(robot.model, layout, up, front), mechanisms); names = robot.model.names
+    last = robot.work / "last.json"
+    last.write_text(json.dumps({**{k: [names[i] for i in v] for k, v in plan.moving().items()}, "skip": [names[i] for i in plan.skip]}), encoding="utf-8")
     step("Setting up the wheels")
     blend = robot.work / "model.blend"
     if robot.repaired:
@@ -122,8 +129,12 @@ def export(robot: Robot, layout: Layout, up: str, front: str, name: str, out, st
     run([SCRIPTS / "pivots.py", "--", "spec", blend, spec, pivoted, "--no-fbx", "--no-render"],
         "The wheels couldn't be set up.", pivoted)
     step("Making the game files")
-    run([SCRIPTS / "to_vrs.py", "--", pivoted, made, "--name", name], "The game files couldn't be made.", made / "robotfile.urdf")
-    add_mechanisms(made, mechanisms)
+    run([SCRIPTS / "to_vrs.py", "--", pivoted, made, "--name", name, "--last", last, "--body-share", f"{plan.body_share:.4f}",
+         "--wheel-type", "2:0" if plan.mecanum else "0:0"], "The game files couldn't be made.", made / "robotfile.urdf")
+    try: told = add_mechanisms(made, plan, json.loads((made / "moving.json").read_text()))
+    except ValueError as e: raise ImportFailed(str(e)) from e
+    if plan.m.shoot and not plan.sure: told.insert(0, f"PLEASE CHECK: I made it shoot to the {plan.side}, but that is only a guess: {plan.why}.")
+    for t in told: tell(t)
     step("Checking the result")
     problems = check_folder(made)
     out.mkdir(parents=True, exist_ok=True)

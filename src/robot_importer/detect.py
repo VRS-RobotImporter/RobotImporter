@@ -177,15 +177,22 @@ def _rectangle(ws) -> tuple[int, int] | None:
 
 
 def find_drive_wheels(candidates: list[Wheel]) -> list[Wheel]:
-    """The best set of four matching wheels on a rectangle, or [] if there is none."""
+    """The best set of four wheels on a rectangle, or [] if there is none. Four that match come first; otherwise two matching pairs of
+    the same size, such as plain wheels in front and wider omni wheels behind."""
+    return _best_four(candidates, True) or _best_four(candidates, False)
+
+
+def _best_four(candidates: list[Wheel], alike: bool) -> list[Wheel]:
     best, score = [], (0.0, 0.0)
     left = sorted(candidates, key=lambda w: -w.diameter)
     while left:
         w = left.pop(0)
         same = [w] + [x for x in left if x.axle == w.axle and abs(x.diameter - w.diameter) < 0.06 * w.diameter
-                      and abs(x.width - w.width) < 0.2 * w.width]
+                      and (not alike or abs(x.width - w.width) < 0.2 * w.width)]
         for four in itertools.combinations(same[:24], 4):
             if four[0] is not w or _rectangle(four) is None: continue
+            wide = sorted(x.width for x in four)
+            if not alike and (wide[1] - wide[0] > 0.1 * wide[0] or wide[3] - wide[2] > 0.1 * wide[2]): continue
             size = np.ptp([x.center for x in four], axis=0)
             s = (w.diameter * (1.5 if all(x.named for x in four) else 1), float(np.prod(np.sort(size)[1:])))
             if s > score: best, score = list(four), s

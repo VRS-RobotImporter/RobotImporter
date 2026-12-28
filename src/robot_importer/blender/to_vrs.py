@@ -9,7 +9,11 @@ Options
   --exclude "obj1;obj2"      objects to leave out (separate with ;) (game pieces, display stands, loose sub-assemblies);
                              a pivot name such as "PIVOT arm base" drops that whole branch
   --chassis-tris 60000       triangle budget for the chassis STL (other bodies: --part-tris 8000)
-  --mass 9                   total robot mass in kg, shared by volume (default 9)
+  --mass 12                  total robot mass in kg (default 12)
+  --body-share 0.93          how much of that is the chassis (the rest is wheels and other moving parts)
+  --wheel-type 2:0           the game's wheels: 2:0 mecanum, 0:0 plain
+  --last file.json           {"bar": [objects], "blocker": [...], "turret": [...], "skip": [...]}: parts whose triangles go at the end
+                             of the chassis STL, in that order, so the game can move them. moving.json gets how many of each.
 
 VRS format (see the robotimporter URDF parser): STL vertices in mm, joint origins in cm, Y up,
 right-handed, front = -Z, left = -X (the game turns the file half way round). Joint origins are in the robot frame, not relative to the parent.
@@ -19,7 +23,7 @@ Drive wheels become wheel joints with no STL (the importer spawns its own wheel)
 inward. Free-spinning joints get a motor, limited revolute joints get a servo, prismatic joints a motor.
 Parts smaller than 10 mm (screws, pins, bearing balls) are dropped. UCX_ colliders are ignored.
 """
-import bpy, bmesh, sys, os, struct, math
+import bpy, bmesh, sys, os, struct, math, json
 from xml.sax.saxutils import escape
 import numpy as np
 
@@ -29,7 +33,9 @@ opt = lambda k, d: a[a.index(k) + 1] if k in a else d
 NAME = opt("--name", os.path.splitext(os.path.basename(SRC))[0].replace(" pivoted", ""))
 EXCLUDE = [s.strip() for s in opt("--exclude", "").split(";") if s.strip()]
 CH_TRIS, PART_TRIS = int(opt("--chassis-tris", 60000)), int(opt("--part-tris", 8000))
-MASS = float(opt("--mass", 9))
+MASS, BODY_SHARE, WHEEL_TYPE = float(opt("--mass", 12)), float(opt("--body-share", 0.93)), opt("--wheel-type", "2:0")
+LAST = json.load(open(opt("--last", None), encoding="utf-8")) if "--last" in a else {}
+MOVING = ("bar", "blocker", "turret")
 MIN_DIAG = 0.010
 
 bpy.ops.wm.open_mainfile(filepath=SRC)
@@ -41,9 +47,12 @@ def b2v(p):  # Blender (Z up, front -Y, left +X) -> VRS (Y up, front -Z, left -X
     p = np.asarray(p, float); return np.stack([-p[..., 0], p[..., 2], p[..., 1]], -1)
 
 
+SKIP = set(LAST.get("skip", ()))
+
+
 def excluded(o):
     while o is not None:
-        if o.name in EXCLUDE: return True
+        if o.name in EXCLUDE or o.name in SKIP: return True
         o = o.parent
     return False
 
@@ -131,15 +140,23 @@ def simplify(v, t, keep):
     return best
 
 
+MOVED = dict.fromkeys(MOVING, 0)
+
+
 def body_mesh(name, objs, target):
     """One mesh for the body. Every part is simplified by itself: done all at once, detailed screws
     use up the triangles and big plain beams fold up into splinters."""
-    got = [tris(m) for m in objs]; n = len(got)
-    got = [(v, t) for v, t in got if len(t) and np.linalg.norm(np.ptp(v, axis=0)) >= MIN_DIAG]; dropped = n - len(got)
+    group = {o: i for i, k in enumerate(MOVING) for o in LAST.get(k, ())}
+    objs = sorted(objs, key=lambda m: group.get(m.name, -1))  # what moves goes last
+    got = [(*tris(m), group.get(m.name, -1)) for m in objs]; n = len(got)
+    got = [g for g in got if len(g[1]) and np.linalg.norm(np.ptp(g[0], axis=0)) >= MIN_DIAG]; dropped = n - len(got)
     if not got: return None, dropped
+    groups = [g for _, _, g in got]; got = [(v, t) for v, t, _ in got]
     if sum(len(t) for _, t in got) > target:
         keep = shares([len(t) for _, t in got], [np.linalg.norm(np.ptp(v, axis=0)) for v, _ in got], target)
         got = [(v, t) if len(t) <= k else simplify(v, t, int(k)) for (v, t), k in zip(got, keep)]
+    for g, (_, t) in zip(groups, got):
+        if g >= 0: MOVED[MOVING[g]] += len(t)
     off = np.cumsum([0] + [len(v) for v, _ in got[:-1]])
     return (np.vstack([v for v, _ in got]), np.vstack([t + o for (_, t), o in zip(got, off)])), dropped
 
@@ -174,7 +191,7 @@ for b in bodies:
 total = sum(x for x in vols.values() if x) or 1.0
 for l, vol in vols.items():
     if vol is None: continue
-    m = MASS * 0.7 if l == "unitycomp_0" else max(0.05, min(2.0, MASS * 0.3 * vol / max(total - vols["unitycomp_0"], 1e-9)))
+    m = MASS * BODY_SHARE if l == "unitycomp_0" else max(0.05, min(2.0, MASS * 0.3 * vol / max(total - vols["unitycomp_0"], 1e-9)))
     links.append('\t<link name="%s">\n\t\t<mass value="%.3f"/>\n\t</link>' % (l, m))
 
 wheels = []
@@ -189,7 +206,7 @@ for j, b in enumerate(bodies[1:]):
         if abs(origin[1] - WHEEL_Y * 100.0) > 0.05: log.append("levelled %s: lowered %.1f mm" % (b.name, (origin[1] - WHEEL_Y * 100.0) * 10))
         origin[1] = WHEEL_Y * 100.0
         wheels.append((jn, origin))
-        extra = '\t\t<limit lower="" upper=""/>\n\t\t<wheel type="2:0" offset="+/0" color="#5A88FF/#231F20"/>'
+        extra = '\t\t<limit lower="" upper=""/>\n\t\t<wheel type="%s" offset="+/0" color="#5A88FF/#231F20"/>' % WHEEL_TYPE
         jtype = "revolute"
     else:
         jtype = "prismatic" if jt == "prismatic" else "revolute"
@@ -207,7 +224,7 @@ for j, b in enumerate(bodies[1:]):
 # The game drives motor index 0 = front-left, 1 = back-left, 2 = front-right, 3 = back-right,
 # and right-side wheels must be powered "- 1" or the two sides fight. Ratio must be a plain
 # integer: the importer reads it with int.TryParse ("20:1" fails).
-MOTOR = '\t<motor name="%s" index="%d" brand="3" ratio="20"><override rpm="300" torque="297.4" encoder="560"/><powered joints="%s"/></motor>'
+MOTOR = '\t<motor name="%s" index="%d" brand="3" ratio="20"><override rpm="312" torque="297.4" encoder="537.7"/><powered joints="%s"/></motor>'
 DRIVE_SLOT = {"frontLeft": 0, "backLeft": 1, "frontRight": 2, "backRight": 3}
 MAX_MOTORS = 7  # BioBuzz has drive slots for motor index 0..6
 M, used = [], set()
@@ -228,5 +245,6 @@ xml = '<?xml version="1.0" ?>\n<robot name="%s">\n%s\n%s\n%s\n</robot>\n' % (esc
 open(os.path.join(OUT, "robotfile.urdf"), "w", newline="\n", encoding="utf-8").write(xml)
 if _w: log.append("centred on the drive wheels: moved x %+.1f cm, z %+.1f cm" % tuple(-CENTER[[0, 2]] * 100))
 log.append("motors: " + ", ".join(m.split('name="')[1].split('"')[0] for m in M))
+json.dump(MOVED, open(os.path.join(OUT, "moving.json"), "w"))
 open(os.path.join(OUT, "_vrs_export.txt"), "w").write("\n".join(log))
 print("\n".join("VRS " + s for s in log)); print("DONE", OUT)
