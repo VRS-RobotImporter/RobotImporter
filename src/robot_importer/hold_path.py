@@ -5,6 +5,8 @@ The C# Robot Importer places them the same way (HoldPath.cs). Points here are mm
 """
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 BALL, SPACING, NECTAR = 36, 76, 46  # mm: a pollen's radius, the distance between two that just touch, and a nectar's radius
@@ -80,6 +82,7 @@ def in_space(solid, lo, hi, shooter, intake, holds: int):
     inner = np.zeros_like(solid); inner[tuple(slice(edge, n - edge) for n in solid.shape)] = True
     for r in (3, 2):
         spots = lo + (np.argwhere(inner & ~solid & clear(solid, r) & floor & (walls >= 3)) + 0.5) * CELL
+        if len(spots): spots = spots[(around(solid, lo, spots) >= 8) & (around(solid, lo, spots + [0, 26, 0]) >= 6)]  # not on top of something low
         if len(spots) < holds: continue
         home = np.linalg.norm(spots - intake, axis=1) + 0.3 * np.abs(spots[:, 0] - mid)
         order = np.argsort(np.linalg.norm(spots - shooter, axis=1), kind="stable")[:400][::10]
@@ -130,6 +133,86 @@ def hold_path(tris, lo, hi, pickup: str, holds: int, shooter=None) -> tuple[list
     path = ([np.array([x, top, z])] if lifted else []) + [resting(end + inward * (gate - i * step)) for i in range(queued)]
     if gate - max(0, queued - 1) * step > 5 or not queued: path.append(resting(end))  # where a new piece comes in
     return path, "channel" if found is not None else "middle"
+
+
+def _blocked(solid, lo, points, dx: float, dz: float) -> np.ndarray:
+    """For each point: is there something solid on the robot in that level direction?"""
+    p = np.asarray(points, float).reshape(-1, 3); hit = np.zeros(len(p), bool); going = np.arange(len(p)); s = 0
+    while len(going):
+        s += 1; i = np.floor((p[going] + np.array([dx, 0, dz]) * s * CELL - lo) / CELL).astype(int)
+        there = ((i >= 0) & (i < solid.shape)).all(1); going, i = going[there], i[there]
+        full = solid[tuple(i.T)]; hit[going[full]] = True; going = going[~full]
+    return hit
+
+
+def around(solid, lo, points) -> np.ndarray:
+    """In how many of 16 level directions there are parts of the robot. One flat wall gives 7."""
+    return sum(_blocked(solid, lo, points, math.cos(k * math.pi / 8), math.sin(k * math.pi / 8)).astype(int) for k in range(16))
+
+
+def _hidden(solid, lo, points, pickup: str) -> np.ndarray:
+    """Does the robot hide at least a fifth of a ball there from the side it picks up on? In the mouth of the intake it hides nothing."""
+    face = math.radians({"back": -90, "left": 0, "right": 180, "front": 90}[pickup]); p = np.asarray(points, float).reshape(-1, 3)
+    hits = np.zeros(len(p), int)
+    for k in range(-3, 4):
+        a = face + math.radians(20 * k)
+        for across in (-25, 0, 25):
+            for up in (-20, 0, 20): hits += _blocked(solid, lo, p + [-math.sin(face) * across, up, math.cos(face) * across], math.cos(a), math.sin(a))
+    return hits * 5 >= 63
+
+
+def _inside(solid, lo, hi, points, pickup: str, middle=8, top=6) -> np.ndarray:
+    p = np.asarray(points, float).reshape(-1, 3); good = (p >= lo + BALL - 6).all(1) & (p[:, [0, 2]] <= hi[[0, 2]] - BALL + 6).all(1)
+    if top: good &= p[:, 1] <= hi[1] - BALL + 6  # one in a tray may stand up higher than the robot
+    good[good] = around(solid, lo, p[good]) >= middle
+    good[good] = around(solid, lo, p[good] + [0, 26, 0]) >= top; good[good] = _hidden(solid, lo, p[good], pickup)
+    return good
+
+
+def outside(tris, lo, hi, path, holds: int, pickup: str) -> list[int]:
+    """The numbers (from 1) of the first `holds` places that are out in the open or in the mouth of the intake."""
+    lo, hi = np.array(lo, float), np.array(hi, float); solid = solid_grid(np.asarray(tris, float).reshape(-1, 3, 3), lo, hi)
+    return [i + 1 for i, good in enumerate(_inside(solid, lo, hi, path[:holds], pickup)) if not good]
+
+
+def keep_inside(tris, lo, hi, path, holds: int, pickup: str, rim: int = 6) -> list[int]:
+    """Moves any of the first `holds` places that is out in the open, or in the mouth of the intake, to one inside the robot: the next
+    shot straight down if it can, so it stays under its turret, and the others to the nearest open space. With no space left that is as
+    big as a ball, it goes in among the parts. `rim`: how many ways a piece needs parts around its top: 0 for a tray or a carousel, which
+    has walls lower than a piece. Returns the numbers (from 1) of those that nothing on the robot hides, such as on a bare plate."""
+    lo, hi = np.array(lo, float), np.array(hi, float); solid = solid_grid(np.asarray(tris, float).reshape(-1, 3, 3), lo, hi)
+    holds = min(holds, len(path))
+    if _inside(solid, lo, hi, path[:holds], pickup, 8, rim).all(): return []
+    free = {r: clear(solid, r) for r in (1, 2, 3)}
+    every = np.stack(np.meshgrid(*(np.arange(lo[k] + BALL, hi[k] - BALL + 1e-9, CELL) for k in range(3)), indexing="ij"), -1).reshape(-1, 3); lattice = every
+
+    def fits(q, r):
+        i = ((q - lo) / CELL).astype(int); ok = ((i >= 0) & (i < solid.shape)).all(1); ok[ok] = free[r][tuple(i[ok].T)]
+        return ok
+
+    # how good each place is doesn't depend on the piece, so it is worked out once for all of them
+    middles, tops = around(solid, lo, every), around(solid, lo, every + [0, 26, 0]); good = (middles >= 8) & (tops >= 6)
+    good[good] = _hidden(solid, lo, every[good], pickup); every, middles, tops = every[good], middles[good], tops[good]
+    apart = lambda q, others, gap: np.all([np.ones(len(q), bool)] + [np.linalg.norm(q - o, axis=1) >= gap for o in others], axis=0)
+
+    for i in range(holds):
+        p = np.asarray(path[i], float)
+        if _inside(solid, lo, hi, p, pickup, 8, rim)[0]: continue
+        others = [path[j] for j in range(holds) if j != i]
+        down = np.array([[p[0], y, p[2]] for y in np.arange(min(p[1], hi[1] - BALL), lo[1] + BALL - 1e-9, -5)]).reshape(-1, 3)
+        order = np.argsort(np.linalg.norm(every - p, axis=1), kind="stable"); near = every[order]; to = None
+        free_near, free_down = apart(near, others, 2 * BALL), apart(down, others, 2 * BALL)
+        # well inside first, with parts nearly all around it: a place that only just counts can still show, such as on the floor under an intake
+        for middle, top in ((13, 12), (8, 6)):
+            enough = (middles[order] >= middle) & (tops[order] >= top)
+            choices = [(down, free_down & _inside(solid, lo, hi, down, pickup, middle, top), r) for r in (3, 2, 1)] if i == 0 else []  # the next shot stays under its shooter if it can
+            for q, ok, r in choices + [(near, free_near & enough, r) for r in (3, 2)]:
+                if to is None and (ok := ok & fits(q, r)).any(): to = q[ok.argmax()]
+        for gap in (2 * BALL, BALL, 0):  # a crowded robot: in among the parts, then closer to the other pieces
+            if to is None and (ok := apart(near, others, gap)).any(): to = near[ok.argmax()]
+        if to is None and len(lattice): to = lattice[np.argmax(around(solid, lo, lattice))]  # nothing hides it anywhere: where the most parts are around it
+        if to is not None: path[i] = to
+    return [i + 1 for i, good in enumerate(_inside(solid, lo, hi, path[:holds], pickup, 8, rim)) if not good]
 
 
 def nectar_path(tris, lo, hi, pollen: list[np.ndarray]) -> list[np.ndarray]:

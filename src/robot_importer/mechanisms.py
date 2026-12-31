@@ -17,7 +17,7 @@ from pathlib import Path
 import numpy as np
 
 from .checks import stl_points
-from .hold_path import NECTAR, as_text, hold_path, nectar_path
+from .hold_path import NECTAR, as_text, hold_path, keep_inside, nectar_path, outside
 from .movers import (MOST, Bar, Blocker, Turret, bar_of, bar_solids, blocker_solids, find, find_bar, find_blocker, pockets,
                      turret_of, usual_travel)
 from .parts import SIDES, Robot3D, words
@@ -309,7 +309,8 @@ def _boxes(root, plan: Plan, lo, hi, tris, luf, dual, lanes, turns) -> list[str]
     if lanes: held[0] = behind(lanes[0], 36)
     if m.held:
         if len(m.held) < pollen: raise ValueError(f"--held has {len(m.held)} place(s), but the robot holds {pollen} pollen: give one for each.")
-        held, how = [luf(p) for p in m.held], "where you put them"
+        held, how = [luf(p) for p in m.held], "where you put them"; shows = outside(tris, lo, hi, held, pollen, m.pickup)
+    else: shows = keep_inside(tris, lo, hi, held, HOLDS, m.pickup, 0 if plan.pockets and not dual and m.shoot != TURRET else 6)
 
     # On the website: no limit on the kind of piece and no places inside, which its game doesn't know.
     def intake(name, holds, kind, places):
@@ -338,6 +339,10 @@ def _boxes(root, plan: Plan, lo, hi, tris, luf, dual, lanes, turns) -> list[str]
     if dual:
         places = nectar_path(tris, lo, hi, held)
         if lanes: places[0] = behind(lanes[1], NECTAR)
+        keep_inside(tris, lo, hi, places, 1, m.pickup)
         intake("Nectar Intake", nectar, "Nectar", places)
         shooter("Nectar Shooter", "nectarShooter", NECTAR_MASS, lanes and lanes[1])
-    return [] if m.website else [f"Held pieces sit {how}: " + "; ".join(",".join(f"{v:.0f}" for v in (p[2], p[0], p[1])) for p in held[:pollen]) + " (forward,left,up in mm)."]
+    if m.website: return []
+    warn = "check your numbers for it" if m.held else "no parts are around it"
+    return [f"Held pieces sit {how}: " + "; ".join(",".join(f"{v:.0f}" for v in (p[2], p[0], p[1])) for p in held[:pollen]) + " (forward,left,up in mm)."] + (
+        [f"Piece {' and '.join(map(str, shows))} may show outside the robot: {warn}."] if shows else [])

@@ -3,7 +3,7 @@ import xml.etree.ElementTree as ET
 import numpy as np
 import pytest
 
-from robot_importer.hold_path import BALL, as_text, hold_path
+from robot_importer.hold_path import BALL, as_text, hold_path, keep_inside, outside
 from robot_importer.mechanisms import (DISTANCES, LIP_HEIGHT, POLLEN_MASS, SIDES, TOP_HEIGHT, TOP_SETBACK, TURRET, Mechanisms, add_mechanisms,
                                        aim, fly, intake_box, lob)
 
@@ -103,6 +103,41 @@ def test_the_next_shot_stays_below_the_parts_around_it():
     tower = shell([-200, 0, -250], [200, 500, -230])  # something tall at the back must not lift it out of a low chassis
     path, _ = hold_path(np.vstack([shell([-70, 0, -250], [70, 250, 220]), tower]), LO, [200, 500, 220], "front", 4)
     assert path[0][1] <= 250 - BALL
+
+
+def box(lo, hi):
+    (x, y, z), (X, Y, Z) = lo, hi
+    c = np.array([[i, j, k] for i in (x, X) for j in (y, Y) for k in (z, Z)], float)
+    return np.array([c[[q[a], q[b], q[d]]] for q in ((0, 1, 3, 2), (4, 5, 7, 6), (0, 1, 5, 4), (2, 3, 7, 6), (0, 2, 6, 4), (1, 3, 7, 5)) for a, b, d in ((0, 1, 2), (0, 2, 3))])
+
+
+# a box with no lid, 200 mm high, next to a low plate and a thin post
+TUB = np.vstack([box(*b) for b in (([-150, 0, -200], [150, 5, 200]), ([-150, 0, -200], [-145, 200, 60]), ([145, 0, -200], [150, 200, 60]), ([-150, 0, -200], [150, 200, -195]),
+                                   ([-150, 0, 55], [150, 200, 60]), ([-3, 0, -140], [3, 400, -134]))])
+
+
+def test_a_piece_out_in_the_open_moves_inside_and_the_others_stay():
+    path = [np.array(p, float) for p in ((60, 340, -60), (-60, 45, 0), (0, 45, 150))]; bounds = [-150, 0, -200], [150, 400, 200]
+    assert outside(TUB, *bounds, path, 3, "front") == [1, 3]  # over the box, and on the plate in front of it
+    assert keep_inside(TUB, *bounds, path, 3, "front") == [] == outside(TUB, *bounds, path, 3, "front")
+    assert path[0][0] == 60 and path[0][2] == -60 and 35 < path[0][1] < 190  # the next shot went straight down
+    assert list(path[1]) == [-60, 45, 0] and path[2][2] < 30 and path[2][1] < 180
+    assert min(np.linalg.norm(path[i] - path[j]) for i in range(3) for j in range(i)) >= 2 * BALL - .1
+
+
+def test_a_piece_halfway_through_a_wall_moves_in():
+    path = [np.array([130., 60, -60])]; assert keep_inside(TUB, [-150, 0, -200], [150, 400, 200], path, 1, "front") == [] and path[0][0] <= 120
+
+
+def test_with_no_room_for_a_ball_it_goes_in_among_the_parts():
+    posts = np.vstack([box([x - 5, 0, z - 5], [x + 5, 200, z + 5]) for x in range(-140, 141, 40) for z in range(-190, 191, 40)])
+    path = [np.array([0., 300, 0]), np.array([0., 60, 230])]; assert keep_inside(posts, [-150, 0, -200], [150, 300, 250], path, 2, "front") == []
+    assert all(p[1] < 200 and p[2] < 200 for p in path)
+
+
+def test_a_bare_plate_cannot_hide_them_and_says_so():
+    path = [np.array([0., 60, 0]), np.array([0., 60, 80])]
+    assert keep_inside(box([-150, 0, -200], [150, 5, 200]), [-150, 0, -200], [150, 400, 200], path, 2, "front") == [1, 2]
 
 
 def test_path_text_has_the_back_at_plus_z(tmp_path):
