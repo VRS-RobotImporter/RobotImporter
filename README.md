@@ -114,3 +114,11 @@ uv run pyinstaller --noconfirm packaging/robot-importer.spec
 
 It can only be built for the system you build it on. Pushing a tag such as `v0.1.0` builds it for Windows and Linux
 on GitHub and publishes the release (`.github/workflows/release.yml`).
+
+## License
+
+The code in this project is under the [MIT License](LICENSE), (c) 2026 Jonathan Weiland and Joshua Chen.
+
+The downloads also contain [Blender](https://www.blender.org/about/license/), which is under the GNU GPL version 3, so its
+rules apply if you share a download or your own build of it. Blender's source code is on
+[its website](https://www.blender.org/download/source/). The other parts inside keep their own licenses.
