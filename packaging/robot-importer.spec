@@ -4,6 +4,7 @@
 # The folder appears in dist/. It holds two programs:
 #   Robot Importer (.exe)   the app's window
 #   robot-import (.exe)     the command line; the app also runs its Blender steps with it (pipeline.python())
+import shutil
 import sys
 from pathlib import Path
 
@@ -49,3 +50,6 @@ worker_exe = EXE(PYZ(worker.pure), worker.scripts, [], exclude_binaries=True, na
 # bpy goes in whole and unchanged: it finds its data files and libraries next to itself.
 COLLECT(app_exe, app.binaries, app.datas, worker_exe, worker.binaries, worker.datas,
         Tree(str(BPY), prefix="bpy", excludes=["__pycache__"]), name="Robot Importer")
+# The licenses go next to the programs, where people see them, and not in _internal like the other files.
+shutil.copy(ROOT / "LICENSE", Path(DISTPATH) / "Robot Importer" / "LICENSE.txt")
+shutil.copy(ROOT / "packaging" / "Blender license (GPL 3).txt", Path(DISTPATH) / "Robot Importer")

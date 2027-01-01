@@ -42,6 +42,9 @@ jobs:
           uv run python -c "import sys; sys.path.insert(0, 'tests'); from robots import write_obj; write_obj('try.obj')"
           "dist/Robot Importer/robot-import" try.obj --front=+Z --out tried
           test -s tried/robotfile.urdf && test -s tried/unitycomp_0.stl
+      - name: Check that the licenses are inside
+        working-directory: dist/Robot Importer
+        run: grep -q "Joshua Chen" LICENSE.txt && grep -q "GNU GENERAL PUBLIC LICENSE" "Blender license (GPL 3).txt"
       - name: Package
         working-directory: dist
         run: |
